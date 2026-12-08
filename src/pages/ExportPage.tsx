@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { ToastLevel } from '../hooks/useToast';
 import { desktopBridge } from '../services/bridge';
 import { VideoProject } from '../types/project';
+import { CaptionSegment, TimelineItem, TimelineTrack } from '../types/editor';
 import {
   ExportConfig,
   ExportFormat,
@@ -13,6 +14,9 @@ import { formatShortDuration } from '../utils/timecode';
 
 interface ExportPageProps {
   project: VideoProject;
+  captions: CaptionSegment[];
+  timelineItems: TimelineItem[];
+  tracks: TimelineTrack[];
   exportConfig: ExportConfig;
   onUpdateConfig: (patch: Partial<ExportConfig>) => void;
   onNotify: (title: string, message: string, level?: ToastLevel) => void;
@@ -20,29 +24,95 @@ interface ExportPageProps {
 
 export function ExportPage({
   project,
+  captions,
+  timelineItems,
+  tracks,
   exportConfig,
   onUpdateConfig,
   onNotify,
 }: ExportPageProps) {
-  const [renderState, setRenderState] = useState<'idle' | 'checking' | 'not_implemented'>('idle');
+  const [renderState, setRenderState] = useState<'idle' | 'rendering' | 'success' | 'error'>('idle');
   const [statusMessage, setStatusMessage] = useState<string>(
-    'Sẵn sàng kiểm tra cấu hình xuất. Render thực tế yêu cầu FFmpeg + Python backend.'
+    'Sẵn sàng xuất các đoạn video trên Timeline bằng FFmpeg.'
   );
 
   const handleBrowseOutput = async () => {
     const res = await desktopBridge.pickDirectory('export-output');
-    if (!res.ok) {
-      onNotify('Chọn thư mục xuất — Chưa triển khai', res.message, 'warning');
-    }
+    if (res.ok && res.data) onUpdateConfig({ outputDirectory: res.data.path });
+    else if (res.status !== 'cancelled') onNotify('Không chọn được thư mục xuất', res.message, 'warning');
   };
 
   const handleStartExport = async () => {
-    setRenderState('checking');
-    setStatusMessage('Đang kiểm tra kết nối FFmpeg qua Tauri bridge...');
-    const res = await desktopBridge.startFfmpegExport(project.id);
-    setRenderState('not_implemented');
-    setStatusMessage(res.message);
-    onNotify('Xuất video FFmpeg — Chưa triển khai', res.message, 'warning');
+    const inputPath = project.videoSource.windowsPath;
+    if (!inputPath) {
+      setRenderState('error');
+      setStatusMessage('Dự án chưa có đường dẫn video Windows. Hãy tạo dự án bằng hộp thoại Import của Datedit Desktop.');
+      return;
+    }
+    if (!exportConfig.outputDirectory.trim() || !exportConfig.fileName.trim()) {
+      setRenderState('error');
+      setStatusMessage('Hãy nhập tên tệp và thư mục xuất hợp lệ.');
+      return;
+    }
+    const videoItems = timelineItems
+      .filter((item) => item.kind === 'video' && item.trackId === 'track-v1' && tracks.find((track) => track.id === item.trackId)?.visible !== false)
+      .sort((a, b) => a.startSec - b.startSec);
+    const expectedClipId = `clip-${project.id}`;
+    if (videoItems.some((item) => item.clipId !== expectedClipId)) {
+      setRenderState('error');
+      setStatusMessage('Hiện chỉ hỗ trợ các đoạn cắt từ cùng một video nguồn. Hãy bỏ clip nguồn khác khỏi Timeline.');
+      return;
+    }
+    if (videoItems.length === 0) {
+      setRenderState('error');
+      setStatusMessage('Track video chính đang trống hoặc bị ẩn. Hãy thêm clip hoặc bật lại track trước khi xuất.');
+      return;
+    }
+    const segments = videoItems.map((item) => ({
+      sourceInSec: item.sourceInSec,
+      durationSec: item.durationSec,
+      startSec: item.startSec,
+    }));
+    if (segments.some((segment) => segment.durationSec <= 0)) {
+      setRenderState('error');
+      setStatusMessage('Timeline không có đoạn video hợp lệ để xuất.');
+      return;
+    }
+    setRenderState('rendering');
+    setStatusMessage('FFmpeg đang dựng các đoạn Timeline. Thời gian xử lý phụ thuộc độ dài và độ phân giải video.');
+    const res = await desktopBridge.exportTimeline({
+      inputPath,
+      outputDirectory: exportConfig.outputDirectory.trim(),
+      fileName: exportConfig.fileName.trim(),
+      format: exportConfig.format,
+      resolution: exportConfig.resolution,
+      fps: exportConfig.fps,
+      quality: exportConfig.quality,
+      hardwareEncoder: exportConfig.hardwareEncoder,
+      burnCaptions: exportConfig.burnCaptions,
+      audioSegments: timelineItems
+        .filter((item) => item.kind === 'audio')
+        .map((item) => ({
+          sourceInSec: item.sourceInSec,
+          durationSec: item.durationSec,
+          startSec: item.startSec,
+          volume: item.volume ?? 100,
+          muted: tracks.find((track) => track.id === item.trackId)?.muted ?? false,
+        })),
+      captions: captions.map((caption) => ({ startSec: caption.startSec, endSec: caption.endSec, text: caption.text })),
+      segments,
+    });
+    if (!res.ok || !res.data) {
+      setRenderState('error');
+      setStatusMessage(res.message);
+      onNotify('Xuất video thất bại', res.message, 'error');
+      return;
+    }
+    setRenderState('success');
+    const sizeMb = (res.data.fileSizeBytes / (1024 * 1024)).toFixed(1);
+    const message = `Đã xuất ${res.data.outputPath} · ${sizeMb} MB · Encoder: ${res.data.encoderUsed}.`;
+    setStatusMessage(res.data.warning ? `${message} ${res.data.warning}` : message);
+    onNotify('Xuất video thành công', message, 'info');
   };
 
   const projectDurationSec = project.videoSource.durationSec ?? 0;
@@ -230,11 +300,13 @@ export function ExportPage({
                   <span>Tiến trình FFmpeg</span>
                 </span>
                 <span className="font-mono text-[#F97316]">
-                  {renderState === 'checking'
-                    ? 'Đang kiểm tra...'
-                    : renderState === 'not_implemented'
-                      ? 'Chưa triển khai'
-                      : '0% (Chờ backend)'}
+                  {renderState === 'rendering'
+                    ? 'Đang render'
+                    : renderState === 'success'
+                      ? 'Hoàn tất'
+                      : renderState === 'error'
+                        ? 'Có lỗi'
+                        : 'Sẵn sàng'}
                 </span>
               </div>
 
@@ -252,7 +324,7 @@ export function ExportPage({
           <button
             type="button"
             onClick={handleStartExport}
-            disabled={renderState === 'checking'}
+            disabled={renderState === 'rendering'}
             className="w-full flex items-center justify-center gap-2 py-2.5 px-4 text-xs font-semibold text-white bg-[#2F81F7] hover:bg-[#256EDB] disabled:opacity-60 rounded-md transition-colors"
           >
             <Download className="w-4 h-4" />

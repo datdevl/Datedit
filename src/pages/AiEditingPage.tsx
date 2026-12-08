@@ -11,7 +11,6 @@ import {
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { ToastLevel } from '../hooks/useToast';
-import { desktopBridge } from '../services/bridge';
 import { CutReason, SuggestedCutSegment, TranscriptLine } from '../types/ai';
 import { VideoProject } from '../types/project';
 import { formatSecondsDot } from '../utils/timecode';
@@ -23,6 +22,8 @@ interface AiEditingPageProps {
   onToggleCutSelection: (cutId: string) => void;
   onSelectAllByReason: (reason: CutReason | 'all', selected: boolean) => void;
   onJumpToEditorTime: (sec: number) => void;
+  onAnalyze: () => Promise<void>;
+  onApplyCuts: () => void;
   onNotify: (title: string, message: string, level?: ToastLevel) => void;
 }
 
@@ -40,6 +41,8 @@ export function AiEditingPage({
   onToggleCutSelection,
   onSelectAllByReason,
   onJumpToEditorTime,
+  onAnalyze,
+  onApplyCuts,
   onNotify,
 }: AiEditingPageProps) {
   const [reasonFilter, setReasonFilter] = useState<'all' | CutReason>('all');
@@ -66,23 +69,9 @@ export function AiEditingPage({
   const handleRunAnalysis = async () => {
     setIsAnalyzing(true);
     try {
-      const res = await desktopBridge.runAiAnalysis(project.id);
-      if (!res.ok) {
-        onNotify('Phân tích AI — Chưa triển khai', res.message, 'warning');
-      }
+      await onAnalyze();
     } finally {
       setIsAnalyzing(false);
-    }
-  };
-
-  const handleApplyRealCut = async () => {
-    const res = await desktopBridge.startFfmpegExport(project.id);
-    if (!res.ok) {
-      onNotify(
-        'Áp dụng cắt video thật — Chưa triển khai',
-        'Thao tác đánh dấu trên Timeline UI đã lưu, nhưng cắt render tệp video thực tế cần Python + FFmpeg backend.',
-        'warning'
-      );
     }
   };
 
@@ -93,8 +82,7 @@ export function AiEditingPage({
         <div>
           <h1 className="text-xl font-bold text-white">AI Editing · Phân tích & Đề xuất cắt</h1>
           <p className="mt-1 text-sm text-[#A0A8B8]">
-            Nhận diện lời nói, phát hiện khoảng lặng, từ đệm và đề xuất đoạn cắt · Kết quả bên dưới là{' '}
-            <span className="text-[#F97316] font-medium">Dữ liệu demo</span>.
+            Nhận diện lời nói, phát hiện khoảng lặng, từ đệm và đề xuất đoạn cắt · Kết quả được phân tích cục bộ bằng WhisperX và FFmpeg trên Datedit Desktop.
           </p>
         </div>
 
@@ -106,27 +94,26 @@ export function AiEditingPage({
             className="flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#2F81F7] hover:bg-[#256EDB] disabled:opacity-60 rounded-md transition-colors whitespace-nowrap"
           >
             <Sparkles className="w-4 h-4" />
-            <span>{isAnalyzing ? 'Đang kiểm tra backend...' : 'Phân tích video bằng AI (WhisperX)'}</span>
+            <span>{isAnalyzing ? 'Đang nhận diện giọng nói...' : 'Phân tích video bằng WhisperX'}</span>
           </button>
 
           <button
             type="button"
-            onClick={handleApplyRealCut}
+            onClick={onApplyCuts}
             className="flex items-center gap-2 px-4 py-2 text-xs font-medium text-[#EDF0F5] bg-[#1A1E26] hover:bg-[#232834] border border-[#333B4A] rounded-md transition-colors whitespace-nowrap"
           >
             <Scissors className="w-4 h-4 text-[#F97316]" />
-            <span>Xuất bản cắt FFmpeg</span>
+            <span>Áp dụng đoạn đã chọn lên Timeline</span>
           </button>
         </div>
       </section>
 
-      {/* Honest Backend Notice */}
-      <div className="flex items-start gap-3 p-3.5 rounded-lg bg-[#15181F] border border-[#F97316]/40">
-        <AlertCircle className="w-4 h-4 text-[#F97316] mt-0.5 shrink-0" />
+      <div className="flex items-start gap-3 p-3.5 rounded-lg bg-[#15181F] border border-[#262C38]">
+        <AlertCircle className="w-4 h-4 text-[#2F81F7] mt-0.5 shrink-0" />
         <div className="text-xs text-[#A0A8B8] leading-relaxed">
-          <strong className="text-[#EDF0F5]">Trạng thái tích hợp: Chưa triển khai.</strong> Tính năng nhận diện
-          lời nói WhisperX và phân tích phổ âm thanh FFmpeg chưa kết nối tiến trình Python 3.11 trên Windows. Bạn
-          có thể kiểm thử thao tác duyệt và bật/tắt các đoạn đề xuất xóa trên bộ dữ liệu demo dưới đây.
+          <strong className="text-[#EDF0F5]">Phân tích cục bộ.</strong> WhisperX tạo transcript và timestamp từng từ;
+          FFmpeg dò khoảng lặng. Hãy nghe lại các đề xuất trước khi áp dụng vì nhận diện từ đệm có thể sai.
+          Cần cài Python 3.11, WhisperX và FFmpeg trên máy chạy Datedit Desktop.
         </div>
       </div>
 
@@ -138,7 +125,7 @@ export function AiEditingPage({
             <VolumeX className="w-4 h-4 text-[#2F81F7]" />
           </div>
           <p className="mt-2 text-2xl font-bold font-mono text-white">{stats.silenceCount}</p>
-          <p className="mt-1 text-xs text-[#6C7587]">Dữ liệu demo (ngưỡng -42dB)</p>
+          <p className="mt-1 text-xs text-[#6C7587]">FFmpeg silencedetect · -42 dB</p>
         </div>
 
         <div className="bg-[#15181F] border border-[#262C38] rounded-lg p-4">
@@ -169,7 +156,7 @@ export function AiEditingPage({
           <p className="mt-2 text-2xl font-bold font-mono text-[#F97316]">
             -{stats.savedSec.toFixed(1)}s
           </p>
-          <p className="mt-1 text-xs text-[#6C7587]">Ước tính trên dữ liệu demo</p>
+          <p className="mt-1 text-xs text-[#6C7587]">Theo các đoạn đã chọn</p>
         </div>
       </section>
 
@@ -179,7 +166,7 @@ export function AiEditingPage({
         <section className="lg:col-span-6 bg-[#15181F] border border-[#262C38] rounded-lg flex flex-col overflow-hidden">
           <div className="px-4 py-3 bg-[#181C24] border-b border-[#262C38] flex items-center justify-between">
             <div>
-              <h2 className="text-sm font-semibold text-white">Nhận diện lời nói (Demo Transcript)</h2>
+              <h2 className="text-sm font-semibold text-white">Transcript WhisperX</h2>
               <p className="text-xs text-[#6C7587]">
                 Từ đệm được tô màu cam · Nhấn vào câu để nhảy đến vị trí trên Timeline
               </p>
@@ -188,7 +175,9 @@ export function AiEditingPage({
           </div>
 
           <div className="divide-y divide-[#262C38] overflow-y-auto max-h-[520px]">
-            {transcript.map((line) => (
+            {transcript.length === 0 ? (
+              <p className="p-6 text-xs text-[#6C7587] text-center">Chưa có transcript. Nhấn “Phân tích video bằng WhisperX” để bắt đầu.</p>
+            ) : transcript.map((line) => (
               <div key={line.id} className="p-4 hover:bg-[#1A1E26] transition-colors">
                 <div className="flex items-center justify-between gap-2 mb-2">
                   <span className="text-xs font-medium text-[#2F81F7]">{line.speaker}</span>
@@ -274,7 +263,9 @@ export function AiEditingPage({
           </div>
 
           <div className="divide-y divide-[#262C38] overflow-y-auto max-h-[470px]">
-            {filteredCuts.map((cut) => {
+            {filteredCuts.length === 0 ? (
+              <p className="p-6 text-xs text-[#6C7587] text-center">Không có đề xuất trong bộ lọc này. Hãy chạy phân tích video.</p>
+            ) : filteredCuts.map((cut) => {
               const duration = (cut.endSec - cut.startSec).toFixed(2);
               return (
                 <div

@@ -6,3 +6,8 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Local WhisperX environment and Python bytecode
+.venv-ai/
+__pycache__/
+*.py[cod]

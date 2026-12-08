@@ -4,6 +4,7 @@
  */
 
 import { Film, FolderPlus } from 'lucide-react';
+import { convertFileSrc } from '@tauri-apps/api/core';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { InspectorPanel } from './components/InspectorPanel';
 import { ToastContainer } from './components/ToastContainer';
@@ -22,14 +23,12 @@ import {
   DEFAULT_APP_SETTINGS,
   DEFAULT_CAPTION_STYLE,
   DEFAULT_EXPORT_CONFIG,
-  DEMO_CAPTIONS,
-  DEMO_SUGGESTED_CUTS,
   DEMO_TRACKS,
-  DEMO_TRANSCRIPT_LINES,
   VIDEO_STYLES_17,
 } from './services/demoData';
 import { projectStorage } from './services/projectStorage';
-import { CutReason, SuggestedCutSegment } from './types/ai';
+import { desktopBridge } from './services/bridge';
+import { CutReason, SuggestedCutSegment, TranscriptLine } from './types/ai';
 import {
   CaptionSegment,
   CaptionStyleConfig,
@@ -110,9 +109,10 @@ export default function App() {
  // Ngăn tự động lưu trước khi Timeline của dự án được khôi phục
 const restoredProjectIdRef = useRef<string | null>(null);
 
-  // AI Editing & Captions State (chưa tích hợp WhisperX/FFmpeg trong milestone này)
-  const [suggestedCuts, setSuggestedCuts] = useState<SuggestedCutSegment[]>(DEMO_SUGGESTED_CUTS);
-  const [captions, setCaptions] = useState<CaptionSegment[]>(DEMO_CAPTIONS);
+  // AI results are real, project-scoped data (never prefilled with demo transcripts).
+  const [transcript, setTranscript] = useState<TranscriptLine[]>([]);
+  const [suggestedCuts, setSuggestedCuts] = useState<SuggestedCutSegment[]>([]);
+  const [captions, setCaptions] = useState<CaptionSegment[]>([]);
   const [captionStyle, setCaptionStyle] = useState<CaptionStyleConfig>(DEFAULT_CAPTION_STYLE);
 
   // Export & Settings State
@@ -125,11 +125,13 @@ const restoredProjectIdRef = useRef<string | null>(null);
     setIsLoadingProjects(true);
     setProjectsLoadError(null);
     try {
-      const [savedProjects, savedActiveId] = await Promise.all([
+      const [savedProjects, savedActiveId, savedSettings] = await Promise.all([
         projectStorage.listProjects(),
         projectStorage.getActiveProjectId(),
+        projectStorage.getSettings(),
       ]);
       setProjects(savedProjects);
+      if (savedSettings) setSettings(savedSettings);
 
       if (savedActiveId && savedProjects.some((p) => p.id === savedActiveId)) {
         setActiveProjectId(savedActiveId);
@@ -165,6 +167,9 @@ useEffect(() => {
     setSelectedItemId(null);
     setPlayheadSec(0);
     setActiveVideoObjectUrl(null);
+    setTranscript([]);
+    setSuggestedCuts([]);
+    setCaptions([]);
     setIsPlaying(false);
     return;
   }
@@ -174,6 +179,9 @@ useEffect(() => {
     const savedState = activeProject.editorState;
 
     if (cancelled) return;
+    setTranscript(activeProject.aiState?.transcript ?? []);
+    setSuggestedCuts(activeProject.aiState?.suggestedCuts ?? []);
+    setCaptions(activeProject.aiState?.captions ?? []);
 
     setProjectClips(clips);
     setTimelineItems(
@@ -208,15 +216,19 @@ useEffect(() => {
     setIsPlaying(false);
 
     try {
-      const blob = await projectStorage.getProjectVideoBlob(activeProject.id);
-
-      if (cancelled) return;
-
-      if (blob) {
-        createdUrl = URL.createObjectURL(blob);
-        setActiveVideoObjectUrl(createdUrl);
+      if (activeProject.videoSource.previewPath) {
+        setActiveVideoObjectUrl(convertFileSrc(activeProject.videoSource.previewPath));
       } else {
-        setActiveVideoObjectUrl(null);
+        const blob = await projectStorage.getProjectVideoBlob(activeProject.id);
+
+        if (cancelled) return;
+
+        if (blob) {
+          createdUrl = URL.createObjectURL(blob);
+          setActiveVideoObjectUrl(createdUrl);
+        } else {
+          setActiveVideoObjectUrl(null);
+        }
       }
     } catch {
       if (!cancelled) {
@@ -258,6 +270,11 @@ useEffect(() => {
           selectedItemId,
           playheadSec,
         },
+        aiState: {
+          transcript,
+          suggestedCuts,
+          captions,
+        },
       };
 
       await projectStorage.saveProject(updatedProject);
@@ -281,6 +298,9 @@ useEffect(() => {
   tracks,
   selectedItemId,
   playheadSec,
+  transcript,
+  suggestedCuts,
+  captions,
 ]);
 
   const totalDurationSec = useMemo(() => {
@@ -299,7 +319,7 @@ useEffect(() => {
   // Only run fallback timer when HTML5 <video> element is NOT actively driving timeUpdate
   const useFallbackTimer =
     isPlaying &&
-    !(activeProject?.videoSource.browserPlayable && Boolean(activeVideoObjectUrl));
+    !((activeProject?.videoSource.browserPlayable || activeProject?.videoSource.previewPath) && Boolean(activeVideoObjectUrl));
 
   usePlaybackTimer({
     isPlaying: useFallbackTimer,
@@ -307,6 +327,16 @@ useEffect(() => {
     onTick: setPlayheadSec,
     onStop: handleStopPlayback,
   });
+
+  const handleUpdateSettings = async (next: AppSettings) => {
+    try {
+      await projectStorage.saveSettings(next);
+      setSettings(next);
+      pushToast('Đã lưu cài đặt', 'Tùy chọn Datedit đã được lưu vào IndexedDB.', 'info');
+    } catch (error) {
+      pushToast('Không lưu được cài đặt', error instanceof Error ? error.message : String(error), 'error');
+    }
+  };
 
   const handleOpenProject = async (projectId: string) => {
     setActiveProjectId(projectId);
@@ -349,10 +379,28 @@ const projectReady = blobResult.ok || hasNativeVideoPath;
       thumbnailDataUrl: input.thumbnailDataUrl,
     };
 
-    await projectStorage.saveProject(newProject);
+    let projectToSave = newProject;
+    let previewWarning: string | null = null;
+    if (input.videoPath && desktopBridge.getCapabilities().tauriConnected) {
+      const preview = await desktopBridge.createPreviewProxy(input.videoPath, projectId);
+      if (preview.ok && preview.data) {
+        projectToSave = {
+          ...newProject,
+          videoSource: {
+            ...newProject.videoSource,
+            previewPath: preview.data.path,
+            browserPlayable: true,
+          },
+        };
+      } else {
+        previewWarning = preview.message;
+      }
+    }
+
+    await projectStorage.saveProject(projectToSave);
     await projectStorage.setActiveProjectId(projectId);
 
-    setProjects((prev) => [newProject, ...prev]);
+    setProjects((prev) => [projectToSave, ...prev]);
     setActiveProjectId(projectId);
     setPlayheadSec(0);
     setIsPlaying(false);
@@ -361,13 +409,13 @@ const projectReady = blobResult.ok || hasNativeVideoPath;
     if (blobResult.ok) {
   pushToast(
     'Đã tạo và lưu dự án',
-    `Dự án "${newProject.name}" đã được lưu video vào IndexedDB.`,
+    `Dự án "${projectToSave.name}" đã được lưu video vào IndexedDB.`,
     'info'
   );
 } else if (hasNativeVideoPath) {
   pushToast(
     'Đã tạo dự án Desktop',
-    `Đã ghi nhận video nguồn: ${input.videoSource.fileName}. Đường dẫn: ${input.videoPath ?? input.videoSource.windowsPath}`,
+    `Đã ghi nhận video nguồn: ${input.videoSource.fileName}. ${projectToSave.videoSource.previewPath ? "Đã tạo preview để phát video trên Timeline." : "Đường dẫn: " + (input.videoPath ?? input.videoSource.windowsPath)}`,
     'info'
   );
 } else {
@@ -376,6 +424,9 @@ const projectReady = blobResult.ok || hasNativeVideoPath;
     blobResult.errorMessage ?? 'Không thể lưu video vào IndexedDB.',
     'warning'
   );
+}
+if (previewWarning) {
+  pushToast('Chưa tạo được preview video', previewWarning, 'warning');
 }
   };
 
@@ -585,6 +636,127 @@ const projectReady = blobResult.ok || hasNativeVideoPath;
     );
   };
 
+  const handleRunAiAnalysis = async () => {
+    if (!activeProject) return;
+    const inputPath = activeProject.videoSource.windowsPath;
+    if (!inputPath || inputPath === activeProject.videoSource.fileName) {
+      pushToast('Không có đường dẫn video', 'Hãy tạo dự án bằng hộp thoại Import của Datedit Desktop để WhisperX đọc được tệp nguồn.', 'warning');
+      return;
+    }
+    const result = await desktopBridge.runAiAnalysis({
+      inputPath,
+      model: settings.whisperxModel,
+      language: settings.language,
+      computeDevice: settings.computeDevice,
+    });
+    if (!result.ok || !result.data) {
+      pushToast('Phân tích WhisperX thất bại', result.message, 'error');
+      return;
+    }
+    setTranscript(result.data.transcript);
+    setSuggestedCuts(result.data.suggestedCuts);
+    pushToast(
+      'Phân tích video hoàn tất',
+      `${result.data.transcript.length} đoạn transcript · ${result.data.suggestedCuts.length} đề xuất cắt.${result.data.warnings.length ? ' ' + result.data.warnings.join(' ') : ''}`,
+      'info'
+    );
+  };
+
+  const handleGenerateCaptions = () => {
+    if (transcript.length === 0) {
+      pushToast('Chưa có transcript', 'Hãy chạy Phân tích AI trước khi tạo phụ đề tự động.', 'warning');
+      return;
+    }
+    const generated: CaptionSegment[] = transcript.map((line) => ({
+      id: `caption-${line.id}`,
+      startSec: line.startSec,
+      endSec: line.endSec,
+      text: line.text,
+      speaker: line.speaker,
+      isDemo: false,
+    }));
+    setCaptions(generated);
+    pushToast('Đã tạo phụ đề', `Đã tạo ${generated.length} dòng phụ đề từ kết quả WhisperX.`, 'info');
+  };
+
+  const handleApplySuggestedCuts = () => {
+    const selected = suggestedCuts
+      .filter((cut) => cut.selectedForRemoval && cut.endSec > cut.startSec)
+      .sort((a, b) => a.startSec - b.startSec);
+    if (selected.length === 0) {
+      pushToast('Chưa chọn đoạn cần xóa', 'Chọn ít nhất một khoảng lặng hoặc từ đệm trước khi áp dụng.', 'warning');
+      return;
+    }
+
+    const mainVideo = timelineItems
+      .filter((item) => item.kind === 'video' && item.trackId === 'track-v1')
+      .sort((a, b) => a.startSec - b.startSec);
+    if (mainVideo.length === 0 || mainVideo.some((item) => item.clipId !== mainVideo[0].clipId)) {
+      pushToast('Timeline không tương thích', 'Áp dụng cắt AI hiện hỗ trợ track video chính từ cùng một nguồn.', 'warning');
+      return;
+    }
+
+    const rebuildTrack = (items: TimelineItem[]) => {
+      let timelineCursor = 0;
+      const rebuilt: TimelineItem[] = [];
+      for (const item of items) {
+        const sourceStart = item.sourceInSec;
+        const sourceEnd = sourceStart + item.durationSec;
+        let sourceCursor = sourceStart;
+        const relevantCuts = selected.filter(
+          (cut) => cut.endSec > sourceStart && cut.startSec < sourceEnd
+        );
+        const kept: Array<{ start: number; end: number }> = [];
+        for (const cut of relevantCuts) {
+          const cutStart = Math.max(sourceStart, cut.startSec);
+          const cutEnd = Math.min(sourceEnd, cut.endSec);
+          if (cutStart > sourceCursor + 0.02) kept.push({ start: sourceCursor, end: cutStart });
+          sourceCursor = Math.max(sourceCursor, cutEnd);
+        }
+        if (sourceCursor < sourceEnd - 0.02) {
+          kept.push({ start: sourceCursor, end: sourceEnd });
+        }
+        for (let index = 0; index < kept.length; index += 1) {
+          const segment = kept[index];
+          const duration = segment.end - segment.start;
+          rebuilt.push({
+            ...item,
+            id: index === 0 ? item.id : `${item.id}-ai-${Date.now()}-${index}`,
+            label: index === 0 ? item.label : `${item.label} (AI ${index + 1})`,
+            startSec: Number(timelineCursor.toFixed(3)),
+            sourceInSec: Number(segment.start.toFixed(3)),
+            durationSec: Number(duration.toFixed(3)),
+          });
+          timelineCursor += duration;
+        }
+      }
+      return rebuilt;
+    };
+
+    const mainAudio = timelineItems
+      .filter((item) => item.kind === 'audio' && item.trackId === 'track-a1')
+      .sort((a, b) => a.startSec - b.startSec);
+    const rebuiltVideo = rebuildTrack(mainVideo);
+    const rebuiltAudio = rebuildTrack(mainAudio);
+    if (rebuiltVideo.length === 0) {
+      pushToast('Không thể áp dụng cắt AI', 'Các đoạn được chọn sẽ xóa toàn bộ video. Hãy bỏ chọn một số đoạn.', 'warning');
+      return;
+    }
+
+    setTimelineItems((previous) => [
+      ...previous.filter((item) => !(
+        (item.kind === 'video' && item.trackId === 'track-v1') ||
+        (item.kind === 'audio' && item.trackId === 'track-a1')
+      )),
+      ...rebuiltVideo,
+      ...rebuiltAudio,
+    ]);
+    setSelectedItemId(rebuiltVideo[0]?.id ?? null);
+    setPlayheadSec(0);
+    setSuggestedCuts((previous) => previous.map((cut) => ({ ...cut, selectedForRemoval: false })));
+    pushToast('Đã áp dụng các đoạn cắt AI', `Đã loại bỏ ${selected.length} đoạn khỏi video và âm thanh gốc. Kiểm tra Timeline trước khi xuất.`, 'info');
+  };
+
   const handleToggleCutSelection = (cutId: string) => {
     setSuggestedCuts((prev) =>
       prev.map((cut) =>
@@ -787,11 +959,13 @@ const projectReady = blobResult.ok || hasNativeVideoPath;
           (activeProject ? (
             <AiEditingPage
               project={activeProject}
-              transcript={DEMO_TRANSCRIPT_LINES}
+              transcript={transcript}
               suggestedCuts={suggestedCuts}
               onToggleCutSelection={handleToggleCutSelection}
               onSelectAllByReason={handleSelectAllByReason}
               onJumpToEditorTime={handleJumpToEditorTime}
+              onAnalyze={handleRunAiAnalysis}
+              onApplyCuts={handleApplySuggestedCuts}
               onNotify={pushToast}
             />
           ) : (
@@ -808,6 +982,7 @@ const projectReady = blobResult.ok || hasNativeVideoPath;
               onAddCaption={handleAddCaption}
               onDeleteCaption={handleDeleteCaption}
               onUpdateStyle={(patch) => setCaptionStyle((prev) => ({ ...prev, ...patch }))}
+              onGenerateCaptions={handleGenerateCaptions}
               onNotify={pushToast}
             />
           ) : (
@@ -827,6 +1002,9 @@ const projectReady = blobResult.ok || hasNativeVideoPath;
           (activeProject ? (
             <ExportPage
               project={activeProject}
+              captions={captions}
+              timelineItems={timelineItems}
+              tracks={tracks}
               exportConfig={exportConfig}
               onUpdateConfig={(patch) => setExportConfig((prev) => ({ ...prev, ...patch }))}
               onNotify={pushToast}
@@ -838,7 +1016,7 @@ const projectReady = blobResult.ok || hasNativeVideoPath;
         {activeScreen === 'settings' && (
           <SettingsPage
             settings={settings}
-            onUpdateSettings={setSettings}
+            onUpdateSettings={handleUpdateSettings}
             onNotify={pushToast}
           />
         )}

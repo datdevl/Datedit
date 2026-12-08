@@ -2,7 +2,6 @@ import { Captions, Plus, Sparkles, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { MediaThumbnail } from '../components/MediaThumbnail';
 import { ToastLevel } from '../hooks/useToast';
-import { desktopBridge } from '../services/bridge';
 import { CaptionSegment, CaptionStyleConfig } from '../types/editor';
 import { VideoProject } from '../types/project';
 
@@ -14,6 +13,7 @@ interface CaptionsPageProps {
   onAddCaption: () => void;
   onDeleteCaption: (id: string) => void;
   onUpdateStyle: (patch: Partial<CaptionStyleConfig>) => void;
+  onGenerateCaptions: () => void;
   onNotify: (title: string, message: string, level?: ToastLevel) => void;
 }
 
@@ -25,6 +25,7 @@ export function CaptionsPage({
   onAddCaption,
   onDeleteCaption,
   onUpdateStyle,
+  onGenerateCaptions,
   onNotify,
 }: CaptionsPageProps) {
   const [selectedCaptionId, setSelectedCaptionId] = useState<string>(captions[0]?.id ?? '');
@@ -32,12 +33,7 @@ export function CaptionsPage({
   const activeCaption =
     captions.find((c) => c.id === selectedCaptionId) ?? captions[0] ?? null;
 
-  const handleAutoGenerateCaptions = async () => {
-    const res = await desktopBridge.runAiAnalysis(project.id);
-    if (!res.ok) {
-      onNotify('Tạo phụ đề tự động — Chưa triển khai', res.message, 'warning');
-    }
-  };
+  const handleAutoGenerateCaptions = () => onGenerateCaptions();
 
   return (
     <div className="max-w-7xl mx-auto space-y-6">
@@ -46,8 +42,7 @@ export function CaptionsPage({
         <div>
           <h1 className="text-xl font-bold text-white">Phụ đề (Captions)</h1>
           <p className="mt-1 text-sm text-[#A0A8B8]">
-            Chỉnh sửa nội dung, thời gian hiển thị và thiết lập kiểu chữ phụ đề · Danh sách hiện tại là{' '}
-            <span className="text-[#F97316] font-medium">Dữ liệu demo</span>.
+            Chỉnh sửa nội dung, thời gian hiển thị và thiết lập kiểu chữ phụ đề · Tạo phụ đề từ transcript WhisperX hoặc chỉnh sửa thủ công.
           </p>
         </div>
 
@@ -110,7 +105,7 @@ export function CaptionsPage({
                       <div className="flex items-center gap-2 text-xs">
                         <span className="font-mono text-[#6C7587]">#{index + 1}</span>
                         <span className="text-[#A0A8B8]">
-                          {cap.isDemo ? 'Dữ liệu demo' : 'Tự thêm'}
+                          {cap.isDemo ? 'Dữ liệu mẫu' : 'Phụ đề dự án'}
                         </span>
                       </div>
 

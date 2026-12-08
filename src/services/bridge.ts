@@ -2,12 +2,50 @@
 import { invoke } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
 import { VideoSourceMetadata } from '../types/project';
+import { SuggestedCutSegment, TranscriptLine } from '../types/ai';
+import { AppSettings } from '../types/settings';
 
 export interface BridgeResponse<T = undefined> {
   ok: boolean;
   status: 'implemented' | 'not_implemented' | 'error' | 'cancelled';
   message: string;
   data?: T;
+}
+
+
+export interface ExportTimelineRequest {
+  inputPath: string;
+  outputDirectory: string;
+  fileName: string;
+  format: 'mp4' | 'mov' | 'mkv';
+  resolution: '1280x720' | '1920x1080' | '3840x2160';
+  fps: 24 | 30 | 60;
+  quality: 'draft' | 'balanced' | 'high' | 'master';
+  hardwareEncoder: 'nvenc' | 'x264';
+  segments: Array<{ sourceInSec: number; durationSec: number; startSec: number }>;
+  audioSegments: Array<{ sourceInSec: number; durationSec: number; startSec: number; volume: number; muted: boolean }>;
+  burnCaptions: boolean;
+  captions: Array<{ startSec: number; endSec: number; text: string }>;
+}
+export interface ExportTimelineResult {
+  outputPath: string;
+  fileSizeBytes: number;
+  encoderUsed: string;
+  warning: string | null;
+}
+
+
+export interface AiAnalysisRequest {
+  inputPath: string;
+  model: AppSettings['whisperxModel'];
+  language: AppSettings['language'];
+  computeDevice: AppSettings['computeDevice'];
+}
+
+export interface AiAnalysisResult {
+  transcript: TranscriptLine[];
+  suggestedCuts: SuggestedCutSegment[];
+  warnings: string[];
 }
 
 export interface SystemCapabilities {
@@ -135,6 +173,30 @@ export const desktopBridge = {
     }
   },
 
+  async installWhisperX(): Promise<BridgeResponse<{ message: string }>> {
+    if (!isTauriRuntime()) {
+      return { ok: false, status: 'not_implemented', message: 'Cài WhisperX chỉ khả dụng trong Datedit Desktop.' };
+    }
+    try {
+      const message = await invoke<string>('install_whisperx');
+      return { ok: true, status: 'implemented', message, data: { message } };
+    } catch (error) {
+      return { ok: false, status: 'error', message: String(error) };
+    }
+  },
+
+  async createPreviewProxy(inputPath: string, projectId: string): Promise<BridgeResponse<{ path: string }>> {
+    if (!isTauriRuntime()) {
+      return { ok: false, status: 'not_implemented', message: 'Tạo preview proxy chỉ khả dụng trong Datedit Desktop.' };
+    }
+    try {
+      const path = await invoke<string>('create_preview_proxy', { inputPath, projectId });
+      return { ok: true, status: 'implemented', message: 'Đã tạo preview video.', data: { path } };
+    } catch (error) {
+      return { ok: false, status: 'error', message: String(error) };
+    }
+  },
+
   async probeVideoPath(path: string): Promise<BridgeResponse<VideoSourceMetadata>> {
     if (!isTauriRuntime()) {
       return {
@@ -170,12 +232,16 @@ export const desktopBridge = {
     };
   },
 
-  async runAiAnalysis(_projectId: string): Promise<BridgeResponse> {
-    return {
-      ok: false,
-      status: 'not_implemented',
-      message: 'Phân tích AI và WhisperX chưa được kết nối.',
-    };
+  async runAiAnalysis(request: AiAnalysisRequest): Promise<BridgeResponse<AiAnalysisResult>> {
+    if (!isTauriRuntime()) {
+      return { ok: false, status: 'not_implemented', message: 'WhisperX cục bộ chỉ chạy trong Datedit Desktop.' };
+    }
+    try {
+      const data = await invoke<AiAnalysisResult>('analyze_video_audio', { request });
+      return { ok: true, status: 'implemented', message: 'WhisperX đã phân tích video.', data };
+    } catch (error) {
+      return { ok: false, status: 'error', message: String(error) };
+    }
   },
 
   async cloneStyleFromReference(_referencePath: string): Promise<BridgeResponse> {
@@ -186,12 +252,18 @@ export const desktopBridge = {
     };
   },
 
+  async exportTimeline(request: ExportTimelineRequest): Promise<BridgeResponse<ExportTimelineResult>> {
+    if (!isTauriRuntime()) return { ok: false, status: 'not_implemented', message: 'Xuất video thật chỉ khả dụng trong Datedit Desktop.' };
+    try {
+      const data = await invoke<ExportTimelineResult>('export_timeline', { request });
+      return { ok: true, status: 'implemented', message: 'Đã xuất video thành công.', data };
+    } catch (error) {
+      return { ok: false, status: 'error', message: String(error) };
+    }
+  },
+
   async startFfmpegExport(_projectId: string): Promise<BridgeResponse> {
-    return {
-      ok: false,
-      status: 'not_implemented',
-      message: 'Xuất video FFmpeg chưa được triển khai.',
-    };
+    return { ok: false, status: 'not_implemented', message: 'Hãy gọi exportTimeline với cấu hình và các đoạn clip từ Timeline.' };
   },
 
   async verifyBinaryPaths(): Promise<BridgeResponse<FfmpegDiagnostics>> {
