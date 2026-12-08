@@ -518,6 +518,16 @@ struct ExportSegment { source_in_sec: f64, duration_sec: f64, start_sec: f64 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct ExportAudioSegment {
+    source_in_sec: f64,
+    duration_sec: f64,
+    start_sec: f64,
+    volume: f64,
+    muted: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct ExportCaption {
     start_sec: f64,
     end_sec: f64,
@@ -536,6 +546,8 @@ struct ExportTimelineRequest {
     quality: String,
     hardware_encoder: String,
     segments: Vec<ExportSegment>,
+    #[serde(default)]
+    audio_segments: Vec<ExportAudioSegment>,
     #[serde(default)]
     burn_captions: bool,
     #[serde(default)]
@@ -598,6 +610,7 @@ fn ffmpeg_export_args(
     request: &ExportTimelineRequest,
     output_path: &Path,
     has_audio: bool,
+    audio_segments: &[ExportAudioSegment],
     encoder: &str,
     subtitle_path: Option<&Path>,
 ) -> Result<Vec<String>, String> {
@@ -659,16 +672,29 @@ fn ffmpeg_export_args(
     }
 
     let mut audio_output = None;
-    if has_audio {
+    let active_audio: Vec<&ExportAudioSegment> = audio_segments.iter().filter(|segment| !segment.muted).collect();
+    if has_audio && !active_audio.is_empty() {
         graph.push(format!(
             "anullsrc=r=48000:cl=stereo:d={:.3}[abase0]",
             total_duration
         ));
         let mut current_audio = "abase0".to_string();
-        for (index, segment) in segments.iter().enumerate() {
+        for (index, segment) in active_audio.iter().enumerate() {
+            if !segment.source_in_sec.is_finite()
+                || !segment.duration_sec.is_finite()
+                || !segment.start_sec.is_finite()
+                || !segment.volume.is_finite()
+                || segment.source_in_sec < 0.0
+                || segment.duration_sec <= 0.0
+                || segment.start_sec < 0.0
+                || !(0.0..=200.0).contains(&segment.volume)
+            {
+                return Err("Timeline có đoạn âm thanh với thông số không hợp lệ.".into());
+            }
             graph.push(format!(
-                "[0:a:0]atrim=start={:.3}:duration={:.3},asetpts=PTS-STARTPTS+{:.6}/TB,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo[aclip{}]",
-                segment.source_in_sec, segment.duration_sec, segment.start_sec, index
+                "[0:a:0]atrim=start={:.3}:duration={:.3},asetpts=PTS-STARTPTS+{:.6}/TB,volume={:.3},aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo[aclip{}]",
+                segment.source_in_sec, segment.duration_sec, segment.start_sec,
+                segment.volume / 100.0, index
             ));
             graph.push(format!(
                 "[{}][aclip{}]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[abase{}]",
@@ -719,7 +745,8 @@ async fn export_timeline(request: ExportTimelineRequest) -> Result<ExportTimelin
     let ffmpeg = find_binary("ffmpeg.exe", &["-version"]).path.ok_or("Không tìm thấy ffmpeg.exe trong Windows PATH.")?;
     let ffprobe = find_binary("ffprobe.exe", &["-version"]).path.ok_or("Không tìm thấy ffprobe.exe trong Windows PATH.")?;
     let probe = Command::new(ffprobe).args(["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=index", "-of", "csv=p=0"]).arg(&request.input_path).output().map_err(|e| format!("Không chạy được FFprobe: {e}"))?;
-    let has_audio = probe.status.success() && !String::from_utf8_lossy(&probe.stdout).trim().is_empty();
+    let source_has_audio = probe.status.success() && !String::from_utf8_lossy(&probe.stdout).trim().is_empty();
+    let has_audio = source_has_audio && request.audio_segments.iter().any(|segment| !segment.muted);
 
     let output_dir = Path::new(&request.output_directory);
     fs::create_dir_all(output_dir).map_err(|e| format!("Không tạo được thư mục xuất: {e}"))?;
@@ -740,7 +767,7 @@ async fn export_timeline(request: ExportTimelineRequest) -> Result<ExportTimelin
     };
 
     let requested = if request.hardware_encoder == "nvenc" { "nvenc" } else { "x264" };
-    let args = ffmpeg_export_args(&request, &output_path, has_audio, requested, subtitle_path.as_deref())?;
+    let args = ffmpeg_export_args(&request, &output_path, has_audio, &request.audio_segments, requested, subtitle_path.as_deref())?;
     let mut output = Command::new(&ffmpeg).args(&args).output().map_err(|e| format!("Không khởi chạy được FFmpeg: {e}"))?;
     let mut encoder_used = requested.to_string();
     let mut warning = if request.burn_captions && request.captions.is_empty() {
@@ -749,7 +776,7 @@ async fn export_timeline(request: ExportTimelineRequest) -> Result<ExportTimelin
         None
     };
     if !output.status.success() && requested == "nvenc" {
-        let fallback = ffmpeg_export_args(&request, &output_path, has_audio, "x264", subtitle_path.as_deref())?;
+        let fallback = ffmpeg_export_args(&request, &output_path, has_audio, &request.audio_segments, "x264", subtitle_path.as_deref())?;
         output = Command::new(&ffmpeg).args(&fallback).output().map_err(|e| format!("Không khởi chạy được FFmpeg dự phòng: {e}"))?;
         encoder_used = "x264".into();
         warning = Some("NVENC không render được; Datedit đã tự chuyển sang CPU libx264.".into());
