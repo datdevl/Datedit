@@ -170,6 +170,18 @@ export const desktopBridge = {
     }
   },
 
+  async installWhisperX(): Promise<BridgeResponse<{ message: string }>> {
+    if (!isTauriRuntime()) {
+      return { ok: false, status: 'not_implemented', message: 'Cài WhisperX chỉ khả dụng trong Datedit Desktop.' };
+    }
+    try {
+      const message = await invoke<string>('install_whisperx');
+      return { ok: true, status: 'implemented', message, data: { message } };
+    } catch (error) {
+      return { ok: false, status: 'error', message: String(error) };
+    }
+  },
+
   async createPreviewProxy(inputPath: string, projectId: string): Promise<BridgeResponse<{ path: string }>> {
     if (!isTauriRuntime()) {
       return { ok: false, status: 'not_implemented', message: 'Tạo preview proxy chỉ khả dụng trong Datedit Desktop.' };
