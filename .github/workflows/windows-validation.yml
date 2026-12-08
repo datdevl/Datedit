@@ -14,19 +14,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      # This repository currently has no committed npm lockfile.
+      # The repository currently has no committed npm lockfile.
       - name: Install dependencies
         run: npm install --no-audit --no-fund
       - name: Build frontend
         run: npm run build
-
-  tauri-rust:
-    # Keep Rust validation ready for the desktop backend, but do not fail
-    # this web repository while src-tauri/Cargo.toml is not present.
-    if: ${{ hashFiles('src-tauri/Cargo.toml') != '' }}
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Check Tauri backend
-        run: cargo check --manifest-path src-tauri/Cargo.toml
