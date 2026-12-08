@@ -1,7 +1,7 @@
 import { Check, CopyCheck, Film, Search, Sliders } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { ToastLevel } from '../hooks/useToast';
-import { desktopBridge } from '../services/bridge';
+import { analyzeReferenceStyle, BrowserStyleResult } from '../services/browserStyle';
 import { CloneStyleDraft, EditingStylePreset } from '../types/ai';
 import { TargetPlatform } from '../types/project';
 
@@ -20,6 +20,10 @@ export function StylesPage({
 }: StylesPageProps) {
   const [platformFilter, setPlatformFilter] = useState<'all' | TargetPlatform>('all');
   const [query, setQuery] = useState('');
+  const referenceInputRef = useRef<HTMLInputElement | null>(null);
+  const [referenceFile, setReferenceFile] = useState<File | null>(null);
+  const [styleAnalysis, setStyleAnalysis] = useState<BrowserStyleResult | null>(null);
+  const [isAnalyzingStyle, setIsAnalyzingStyle] = useState(false);
   const [cloneDraft, setCloneDraft] = useState<CloneStyleDraft>({
     referenceVideoPath: '',
     referenceFileName: '',
@@ -43,23 +47,26 @@ export function StylesPage({
     });
   }, [styles, platformFilter, query]);
 
-  const handlePickReferenceTauri = async () => {
-    const res = await desktopBridge.pickVideoFile();
-    if (res.ok && res.data) {
-      setCloneDraft((previous) => ({
-        ...previous,
-        referenceVideoPath: res.data!.path,
-        referenceFileName: res.data!.name,
-      }));
-    } else if (res.status !== 'cancelled') {
-      onNotify('Không chọn được video tham chiếu', res.message, 'warning');
-    }
-  };
-
   const handleCloneStyle = async () => {
-    const res = await desktopBridge.cloneStyleFromReference(cloneDraft.referenceVideoPath);
-    if (!res.ok) {
-      onNotify('Clone Style từ video tham chiếu — Chưa triển khai', res.message, 'warning');
+    if (!referenceFile) {
+      onNotify('Chưa chọn video tham chiếu', 'Hãy chọn một video mẫu từ máy tính trước khi phân tích.', 'warning');
+      referenceInputRef.current?.click();
+      return;
+    }
+    setIsAnalyzingStyle(true);
+    try {
+      const result = await analyzeReferenceStyle(referenceFile, styles, {
+        pacing: cloneDraft.analyzePacing,
+        captions: cloneDraft.analyzeCaptionTypography,
+        color: cloneDraft.analyzeColorGrade,
+        audio: cloneDraft.analyzeAudioDynamics,
+      });
+      setStyleAnalysis(result);
+      onNotify('Phân tích phong cách hoàn tất', `AI đã đối chiếu video tham chiếu với preset "${styles.find((style) => style.id === result.recommendedStyleId)?.name || result.recommendedStyleId}".`, 'info');
+    } catch (error) {
+      onNotify('Clone Style thất bại', error instanceof Error ? error.message : String(error), 'error');
+    } finally {
+      setIsAnalyzingStyle(false);
     }
   };
 
@@ -90,32 +97,24 @@ export function StylesPage({
             </p>
           </div>
           <span className="text-xs font-medium text-[#F97316] shrink-0">
-            Backend phân tích: Chưa triển khai
+            Gemini Vision · phân tích khung hình video
           </span>
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-end">
           <div className="lg:col-span-6">
-            <label className="block text-xs text-[#A0A8B8] mb-1.5">
-              Đường dẫn video tham chiếu trên Windows
-            </label>
+            <label className="block text-xs text-[#A0A8B8] mb-1.5">Video tham chiếu từ máy tính</label>
             <div className="flex gap-2">
-              <input
-                type="text"
-                value={cloneDraft.referenceVideoPath}
-                onChange={(e) =>
-                  setCloneDraft((prev) => ({ ...prev, referenceVideoPath: e.target.value }))
-                }
-                placeholder="Ví dụ: D:\Reference\Sample_Creator_Style.mp4"
-                className="flex-1 px-3 py-2 text-xs font-mono bg-[#0E1014] border border-[#262C38] rounded-md text-[#EDF0F5] placeholder-[#6C7587] focus:outline-none focus:border-[#2F81F7]"
-              />
-              <button
-                type="button"
-                onClick={handlePickReferenceTauri}
-                className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#EDF0F5] bg-[#212630] hover:bg-[#2A303D] border border-[#333B4A] rounded-md transition-colors whitespace-nowrap"
-              >
-                <Film className="w-3.5 h-3.5" />
-                <span>Chọn file</span>
+              <input type="text" readOnly value={referenceFile?.name ?? ''} placeholder="Chưa chọn video tham chiếu" className="flex-1 px-3 py-2 text-xs font-mono bg-[#0E1014] border border-[#262C38] rounded-md text-[#EDF0F5] placeholder-[#6C7587]" />
+              <input ref={referenceInputRef} type="file" accept="video/*" className="hidden" onChange={(event) => {
+                const file = event.target.files?.[0] ?? null;
+                setReferenceFile(file);
+                setStyleAnalysis(null);
+                if (file) setCloneDraft((previous) => ({ ...previous, referenceFileName: file.name }));
+                event.target.value = '';
+              }} />
+              <button type="button" onClick={() => referenceInputRef.current?.click()} className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#EDF0F5] bg-[#212630] hover:bg-[#2A303D] border border-[#333B4A] rounded-md transition-colors whitespace-nowrap">
+                <Film className="w-3.5 h-3.5" /><span>Chọn file</span>
               </button>
             </div>
           </div>
@@ -171,6 +170,7 @@ export function StylesPage({
             <button
               type="button"
               onClick={handleCloneStyle}
+              disabled={isAnalyzingStyle}
               className="w-full lg:w-auto px-4 py-2 text-xs font-semibold text-white bg-[#F97316] hover:bg-[#EA580C] rounded-md transition-colors whitespace-nowrap"
             >
               Trích xuất Style
@@ -178,6 +178,27 @@ export function StylesPage({
           </div>
         </div>
       </section>
+
+      {styleAnalysis && (
+        <section className="bg-[#15181F] border border-[#2F81F7]/40 rounded-lg p-5 space-y-3">
+          <div className="flex items-center justify-between gap-3">
+            <h3 className="text-sm font-semibold text-white">Kết quả phân tích video tham chiếu</h3>
+            <span className="text-xs text-[#A0A8B8]">Độ tin cậy AI: {Math.round(styleAnalysis.confidence * 100)}%</span>
+          </div>
+          <p className="text-sm text-[#EDF0F5]">{styleAnalysis.summary}</p>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs text-[#A0A8B8]">
+            {cloneDraft.analyzePacing && <p><strong className="text-white">Nhịp dựng:</strong> {styleAnalysis.pacing}</p>}
+            {cloneDraft.analyzeCaptionTypography && <p><strong className="text-white">Kiểu phụ đề:</strong> {styleAnalysis.captionTypography}</p>}
+            {cloneDraft.analyzeColorGrade && <p><strong className="text-white">Màu sắc:</strong> {styleAnalysis.colorGrade}</p>}
+            {cloneDraft.analyzeAudioDynamics && <p><strong className="text-white">Âm thanh:</strong> {styleAnalysis.audioDynamics}</p>}
+          </div>
+          <div className="flex items-center justify-between gap-3 pt-2 border-t border-[#262C38]">
+            <span className="text-xs text-[#A0A8B8]">Preset phù hợp: <strong className="text-white">{styles.find((style) => style.id === styleAnalysis.recommendedStyleId)?.name}</strong></span>
+            <button type="button" onClick={() => onApplyStyle(styleAnalysis.recommendedStyleId)} className="px-3 py-2 text-xs font-semibold text-white bg-[#2F81F7] rounded-md hover:bg-[#256EDB]">Áp dụng preset</button>
+          </div>
+          <p className="text-[11px] text-[#6C7587]">AI phân tích tối đa 6 khung hình tĩnh. Nhịp cắt và âm thanh không thể đo chính xác chỉ từ ảnh; nhận xét này không thay thế phân tích toàn bộ video.</p>
+        </section>
+      )}
 
       {/* Filters */}
       <section className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
