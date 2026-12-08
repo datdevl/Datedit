@@ -22,14 +22,12 @@ import {
   DEFAULT_APP_SETTINGS,
   DEFAULT_CAPTION_STYLE,
   DEFAULT_EXPORT_CONFIG,
-  DEMO_CAPTIONS,
-  DEMO_SUGGESTED_CUTS,
   DEMO_TRACKS,
-  DEMO_TRANSCRIPT_LINES,
   VIDEO_STYLES_17,
 } from './services/demoData';
 import { projectStorage } from './services/projectStorage';
-import { CutReason, SuggestedCutSegment } from './types/ai';
+import { desktopBridge } from './services/bridge';
+import { CutReason, SuggestedCutSegment, TranscriptLine } from './types/ai';
 import {
   CaptionSegment,
   CaptionStyleConfig,
@@ -110,9 +108,10 @@ export default function App() {
  // Ngăn tự động lưu trước khi Timeline của dự án được khôi phục
 const restoredProjectIdRef = useRef<string | null>(null);
 
-  // AI Editing & Captions State (chưa tích hợp WhisperX/FFmpeg trong milestone này)
-  const [suggestedCuts, setSuggestedCuts] = useState<SuggestedCutSegment[]>(DEMO_SUGGESTED_CUTS);
-  const [captions, setCaptions] = useState<CaptionSegment[]>(DEMO_CAPTIONS);
+  // AI results are real, project-scoped data (never prefilled with demo transcripts).
+  const [transcript, setTranscript] = useState<TranscriptLine[]>([]);
+  const [suggestedCuts, setSuggestedCuts] = useState<SuggestedCutSegment[]>([]);
+  const [captions, setCaptions] = useState<CaptionSegment[]>([]);
   const [captionStyle, setCaptionStyle] = useState<CaptionStyleConfig>(DEFAULT_CAPTION_STYLE);
 
   // Export & Settings State
@@ -165,6 +164,9 @@ useEffect(() => {
     setSelectedItemId(null);
     setPlayheadSec(0);
     setActiveVideoObjectUrl(null);
+    setTranscript([]);
+    setSuggestedCuts([]);
+    setCaptions([]);
     setIsPlaying(false);
     return;
   }
@@ -174,6 +176,9 @@ useEffect(() => {
     const savedState = activeProject.editorState;
 
     if (cancelled) return;
+    setTranscript(activeProject.aiState?.transcript ?? []);
+    setSuggestedCuts(activeProject.aiState?.suggestedCuts ?? []);
+    setCaptions(activeProject.aiState?.captions ?? []);
 
     setProjectClips(clips);
     setTimelineItems(
@@ -258,6 +263,11 @@ useEffect(() => {
           selectedItemId,
           playheadSec,
         },
+        aiState: {
+          transcript,
+          suggestedCuts,
+          captions,
+        },
       };
 
       await projectStorage.saveProject(updatedProject);
@@ -281,6 +291,9 @@ useEffect(() => {
   tracks,
   selectedItemId,
   playheadSec,
+  transcript,
+  suggestedCuts,
+  captions,
 ]);
 
   const totalDurationSec = useMemo(() => {
@@ -585,6 +598,106 @@ const projectReady = blobResult.ok || hasNativeVideoPath;
     );
   };
 
+  const handleRunAiAnalysis = async () => {
+    if (!activeProject) return;
+    const inputPath = activeProject.videoSource.windowsPath;
+    if (!inputPath || inputPath === activeProject.videoSource.fileName) {
+      pushToast('Không có đường dẫn video', 'Hãy tạo dự án bằng hộp thoại Import của Datedit Desktop để WhisperX đọc được tệp nguồn.', 'warning');
+      return;
+    }
+    const result = await desktopBridge.runAiAnalysis({
+      inputPath,
+      model: settings.whisperxModel,
+      language: settings.language,
+      computeDevice: settings.computeDevice,
+    });
+    if (!result.ok || !result.data) {
+      pushToast('Phân tích WhisperX thất bại', result.message, 'error');
+      return;
+    }
+    setTranscript(result.data.transcript);
+    setSuggestedCuts(result.data.suggestedCuts);
+    pushToast(
+      'Phân tích video hoàn tất',
+      `${result.data.transcript.length} đoạn transcript · ${result.data.suggestedCuts.length} đề xuất cắt.${result.data.warnings.length ? ' ' + result.data.warnings.join(' ') : ''}`,
+      'info'
+    );
+  };
+
+  const handleGenerateCaptions = () => {
+    if (transcript.length === 0) {
+      pushToast('Chưa có transcript', 'Hãy chạy Phân tích AI trước khi tạo phụ đề tự động.', 'warning');
+      return;
+    }
+    const generated: CaptionSegment[] = transcript.map((line) => ({
+      id: `caption-${line.id}`,
+      startSec: line.startSec,
+      endSec: line.endSec,
+      text: line.text,
+      speaker: line.speaker,
+      isDemo: false,
+    }));
+    setCaptions(generated);
+    pushToast('Đã tạo phụ đề', `Đã tạo ${generated.length} dòng phụ đề từ kết quả WhisperX.`, 'info');
+  };
+
+  const handleApplySuggestedCuts = () => {
+    const selected = suggestedCuts
+      .filter((cut) => cut.selectedForRemoval && cut.endSec > cut.startSec)
+      .sort((a, b) => a.startSec - b.startSec);
+    if (selected.length === 0) {
+      pushToast('Chưa chọn đoạn cần xóa', 'Chọn ít nhất một khoảng lặng hoặc từ đệm trước khi áp dụng.', 'warning');
+      return;
+    }
+
+    const mainVideo = timelineItems
+      .filter((item) => item.kind === 'video' && item.trackId === 'track-v1')
+      .sort((a, b) => a.startSec - b.startSec);
+    if (mainVideo.length === 0 || mainVideo.some((item) => item.clipId !== mainVideo[0].clipId)) {
+      pushToast('Timeline không tương thích', 'Áp dụng cắt AI hiện hỗ trợ track video chính từ cùng một nguồn.', 'warning');
+      return;
+    }
+
+    let nextTimelineStart = 0;
+    const rebuilt: TimelineItem[] = [];
+    for (const item of mainVideo) {
+      const sourceStart = item.sourceInSec;
+      const sourceEnd = sourceStart + item.durationSec;
+      let cursor = sourceStart;
+      const cuts = selected.filter((cut) => cut.endSec > sourceStart && cut.startSec < sourceEnd);
+      const kept: Array<{ start: number; end: number }> = [];
+      for (const cut of cuts) {
+        const cutStart = Math.max(sourceStart, cut.startSec);
+        const cutEnd = Math.min(sourceEnd, cut.endSec);
+        if (cutStart > cursor + 0.02) kept.push({ start: cursor, end: cutStart });
+        cursor = Math.max(cursor, cutEnd);
+      }
+      if (cursor < sourceEnd - 0.02) kept.push({ start: cursor, end: sourceEnd });
+      for (let index = 0; index < kept.length; index += 1) {
+        const segment = kept[index];
+        const duration = segment.end - segment.start;
+        rebuilt.push({
+          ...item,
+          id: index === 0 ? item.id : `${item.id}-ai-${Date.now()}-${index}`,
+          label: index === 0 ? item.label : `${item.label} (AI ${index + 1})`,
+          startSec: Number(nextTimelineStart.toFixed(3)),
+          sourceInSec: Number(segment.start.toFixed(3)),
+          durationSec: Number(duration.toFixed(3)),
+        });
+        nextTimelineStart += duration;
+      }
+    }
+
+    setTimelineItems((previous) => [
+      ...previous.filter((item) => !(item.kind === 'video' && item.trackId === 'track-v1')),
+      ...rebuilt,
+    ]);
+    setSelectedItemId(rebuilt[0]?.id ?? null);
+    setPlayheadSec(0);
+    setSuggestedCuts((previous) => previous.map((cut) => ({ ...cut, selectedForRemoval: false })));
+    pushToast('Đã áp dụng các đoạn cắt AI', `Đã loại bỏ ${selected.length} đoạn khỏi track video chính. Kiểm tra Timeline trước khi xuất.`, 'info');
+  };
+
   const handleToggleCutSelection = (cutId: string) => {
     setSuggestedCuts((prev) =>
       prev.map((cut) =>
@@ -787,11 +900,13 @@ const projectReady = blobResult.ok || hasNativeVideoPath;
           (activeProject ? (
             <AiEditingPage
               project={activeProject}
-              transcript={DEMO_TRANSCRIPT_LINES}
+              transcript={transcript}
               suggestedCuts={suggestedCuts}
               onToggleCutSelection={handleToggleCutSelection}
               onSelectAllByReason={handleSelectAllByReason}
               onJumpToEditorTime={handleJumpToEditorTime}
+              onAnalyze={handleRunAiAnalysis}
+              onApplyCuts={handleApplySuggestedCuts}
               onNotify={pushToast}
             />
           ) : (
@@ -808,6 +923,7 @@ const projectReady = blobResult.ok || hasNativeVideoPath;
               onAddCaption={handleAddCaption}
               onDeleteCaption={handleDeleteCaption}
               onUpdateStyle={(patch) => setCaptionStyle((prev) => ({ ...prev, ...patch }))}
+              onGenerateCaptions={handleGenerateCaptions}
               onNotify={pushToast}
             />
           ) : (
