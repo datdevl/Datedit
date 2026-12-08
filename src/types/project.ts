@@ -1,4 +1,4 @@
-import type { TimelineItem, TimelineTrack, CaptionSegment } from './editor';
+import type { TimelineItem, TimelineTrack, CaptionSegment, CaptionStyleConfig } from './editor';
 import type { SuggestedCutSegment, TranscriptLine } from './ai';
 export type ScreenId =
   | 'dashboard'
@@ -48,6 +48,7 @@ export interface VideoProject {
   status: ProjectStatus;
    thumbnailDataUrl: string | null;
   appliedStyleId?: string;
+  captionStyle?: CaptionStyleConfig;
   aiState?: {
     transcript: TranscriptLine[];
     suggestedCuts: SuggestedCutSegment[];
