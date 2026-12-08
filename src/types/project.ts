@@ -32,6 +32,7 @@ export interface VideoSourceMetadata {
   browserPlayable: boolean;
   storedInIndexedDb: boolean;
   windowsPath: string;
+  previewPath?: string;
   lastModified: number;
 }
 
