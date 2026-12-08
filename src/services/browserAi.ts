@@ -35,9 +35,7 @@ function toBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-function findSilences(buffer: AudioBuffer): SuggestedCutSegment[] {
-  const channel = buffer.getChannelData(0);
-  const sampleRate = buffer.sampleRate;
+function findSilences(channel: Float32Array, sampleRate: number): SuggestedCutSegment[] {
   const windowSamples = Math.max(1, Math.floor(sampleRate * 0.12));
   const quiet: Array<{ start: number; end: number }> = [];
   let start = -1;
@@ -54,7 +52,8 @@ function findSilences(buffer: AudioBuffer): SuggestedCutSegment[] {
       start = -1;
     }
   }
-  if (start >= 0 && buffer.duration - start >= 0.75) quiet.push({ start, end: buffer.duration });
+  const duration = channel.length / sampleRate;
+  if (start >= 0 && duration - start >= 0.75) quiet.push({ start, end: duration });
   return quiet.map((item, index) => ({
     id: `silence-${index}-${Math.round(item.start * 1000)}`,
     reason: 'silence',
@@ -79,6 +78,18 @@ export async function analyzeVideoInBrowser(
   if (!AudioContextClass) throw new Error('Trình duyệt không hỗ trợ Web Audio API để phân tích âm thanh.');
   const context = new AudioContextClass();
   try {
+    const metadataVideo = document.createElement('video');
+    metadataVideo.preload = 'metadata';
+    const metadataReady = new Promise<void>((resolve, reject) => {
+      metadataVideo.addEventListener('loadedmetadata', () => resolve(), { once: true });
+      metadataVideo.addEventListener('error', () => reject(new Error('Không đọc được metadata video để phân tích AI.')), { once: true });
+    });
+    metadataVideo.src = videoUrl;
+    await metadataReady;
+    const mediaDuration = metadataVideo.duration;
+    metadataVideo.removeAttribute('src');
+    metadataVideo.load();
+    if (Number.isFinite(mediaDuration) && mediaDuration > 1200) throw new Error('Phân tích AI trên web hiện giới hạn video tối đa 20 phút để tránh vượt bộ nhớ trình duyệt.');
     const decoded = await context.decodeAudioData(await blob.arrayBuffer());
     const source = decoded.getChannelData(0);
     const targetRate = 16000;
@@ -138,7 +149,7 @@ export async function analyzeVideoInBrowser(
         });
       }
     }
-    const silences = findSilences(decoded);
+    const silences = findSilences(mono, targetRate);
     const fillerCuts: SuggestedCutSegment[] = transcript.flatMap((line) => {
       const words = line.words.filter((word) => word.isFiller && word.endSec > word.startSec);
       return words.map((word, index) => ({
