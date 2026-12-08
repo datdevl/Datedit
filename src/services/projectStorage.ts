@@ -1,4 +1,5 @@
 import { VideoProject } from '../types/project';
+import { AppSettings } from '../types/settings';
 
 /**
  * Storage Interface cho Datedit.
@@ -19,6 +20,8 @@ export interface ProjectStorageAdapter {
   getProjectVideoBlob(projectId: string): Promise<Blob | null>;
   getActiveProjectId(): Promise<string | null>;
   setActiveProjectId(id: string | null): Promise<void>;
+  getSettings(): Promise<AppSettings | null>;
+  saveSettings(settings: AppSettings): Promise<void>;
 }
 
 const DB_NAME = 'datedit_workspace_db';
@@ -27,6 +30,7 @@ const STORE_PROJECTS = 'projects';
 const STORE_VIDEO_BLOBS = 'video_blobs';
 const STORE_META = 'workspace_meta';
 const ACTIVE_PROJECT_KEY = 'active_project_id';
+const SETTINGS_KEY = 'app_settings';
 
 function openDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -205,6 +209,21 @@ export class IndexedDbProjectStorage implements ProjectStorageAdapter {
   async setActiveProjectId(id: string | null): Promise<void> {
     await runTx(STORE_META, 'readwrite', (tx) =>
       tx.objectStore(STORE_META).put({ key: ACTIVE_PROJECT_KEY, value: id })
+    );
+  }
+
+  async getSettings(): Promise<AppSettings | null> {
+    const record = await runTx<{ key: string; value: AppSettings } | undefined>(
+      STORE_META,
+      'readonly',
+      (tx) => tx.objectStore(STORE_META).get(SETTINGS_KEY)
+    );
+    return record?.value ?? null;
+  }
+
+  async saveSettings(settings: AppSettings): Promise<void> {
+    await runTx(STORE_META, 'readwrite', (tx) =>
+      tx.objectStore(STORE_META).put({ key: SETTINGS_KEY, value: settings })
     );
   }
 }
