@@ -1,5 +1,5 @@
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fs;
 use std::path::Path;
@@ -289,13 +289,131 @@ fn probe_video_path(path: String) -> Result<VideoProbeMetadata, String> {
     })
 }
 
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ExportSegment { source_in_sec: f64, duration_sec: f64, start_sec: f64 }
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ExportTimelineRequest {
+    input_path: String,
+    output_directory: String,
+    file_name: String,
+    format: String,
+    resolution: String,
+    fps: u32,
+    quality: String,
+    hardware_encoder: String,
+    segments: Vec<ExportSegment>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ExportTimelineResult {
+    output_path: String,
+    file_size_bytes: u64,
+    encoder_used: String,
+    warning: Option<String>,
+}
+
+fn ffmpeg_export_args(request: &ExportTimelineRequest, output_path: &Path, has_audio: bool, encoder: &str) -> Result<Vec<String>, String> {
+    let (w, h) = request.resolution.split_once('x').ok_or("Độ phân giải không hợp lệ.")?;
+    let width: u32 = w.parse().map_err(|_| "Chiều rộng không hợp lệ.")?;
+    let height: u32 = h.parse().map_err(|_| "Chiều cao không hợp lệ.")?;
+    if width < 16 || height < 16 || width > 7680 || height > 4320 { return Err("Độ phân giải nằm ngoài giới hạn hỗ trợ.".into()); }
+
+    let mut segments: Vec<&ExportSegment> = request.segments.iter().collect();
+    segments.sort_by(|a, b| a.start_sec.partial_cmp(&b.start_sec).unwrap_or(std::cmp::Ordering::Equal));
+    let mut graph = Vec::new();
+    let mut concat_inputs = String::new();
+    for (i, segment) in segments.iter().enumerate() {
+        if !segment.source_in_sec.is_finite() || !segment.duration_sec.is_finite() || segment.source_in_sec < 0.0 || segment.duration_sec <= 0.0 {
+            return Err("Timeline có đoạn video với thời gian không hợp lệ.".into());
+        }
+        graph.push(format!("[0:v:0]trim=start={:.3}:duration={:.3},setpts=PTS-STARTPTS[v{}]", segment.source_in_sec, segment.duration_sec, i));
+        concat_inputs.push_str(&format!("[v{}]", i));
+        if has_audio {
+            graph.push(format!("[0:a:0]atrim=start={:.3}:duration={:.3},asetpts=PTS-STARTPTS[a{}]", segment.source_in_sec, segment.duration_sec, i));
+            concat_inputs.push_str(&format!("[a{}]", i));
+        }
+    }
+    if has_audio {
+        graph.push(format!("{}concat=n={}:v=1:a=1[vcat][acat]", concat_inputs, segments.len()));
+    } else {
+        graph.push(format!("{}concat=n={}:v=1:a=0[vcat]", concat_inputs, segments.len()));
+    }
+    graph.push(format!("[vcat]scale={}:{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2,fps={}[vout]", width, height, width, height, request.fps));
+
+    let crf = match request.quality.as_str() {
+        "draft" => "26", "balanced" => "21", "high" => "18", "master" => "14",
+        _ => return Err("Mức chất lượng xuất không hợp lệ.".into()),
+    };
+    let mut args = vec!["-hide_banner".into(), "-y".into(), "-i".into(), request.input_path.clone(), "-filter_complex".into(), graph.join(";"), "-map".into(), "[vout]".into()];
+    if has_audio {
+        args.extend(["-map".into(), "[acat]".into(), "-c:a".into(), "aac".into(), "-b:a".into(), "192k".into()]);
+    } else { args.push("-an".into()); }
+    if encoder == "nvenc" {
+        args.extend(["-c:v".into(), "h264_nvenc".into(), "-preset".into(), "p5".into(), "-cq".into(), crf.into(), "-b:v".into(), "0".into()]);
+    } else {
+        args.extend(["-c:v".into(), "libx264".into(), "-preset".into(), "medium".into(), "-crf".into(), crf.into()]);
+    }
+    args.extend(["-pix_fmt".into(), "yuv420p".into()]);
+    if request.format == "mp4" || request.format == "mov" { args.extend(["-movflags".into(), "+faststart".into()]); }
+    args.push(output_path.to_string_lossy().to_string());
+    Ok(args)
+}
+
+#[tauri::command]
+async fn export_timeline(request: ExportTimelineRequest) -> Result<ExportTimelineResult, String> {
+    if !Path::new(&request.input_path).is_file() { return Err("Không tìm thấy video nguồn. Hãy gắn lại video trong dự án.".into()); }
+    if request.segments.is_empty() { return Err("Timeline chưa có clip video để xuất.".into()); }
+    if ![24, 30, 60].contains(&request.fps) { return Err("FPS chỉ hỗ trợ 24, 30 hoặc 60.".into()); }
+    if !["mp4", "mov", "mkv"].contains(&request.format.as_str()) { return Err("Định dạng chỉ hỗ trợ MP4, MOV hoặc MKV.".into()); }
+
+    let ffmpeg = find_binary("ffmpeg.exe", &["-version"]).path.ok_or("Không tìm thấy ffmpeg.exe trong Windows PATH.")?;
+    let ffprobe = find_binary("ffprobe.exe", &["-version"]).path.ok_or("Không tìm thấy ffprobe.exe trong Windows PATH.")?;
+    let probe = Command::new(ffprobe).args(["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=index", "-of", "csv=p=0"]).arg(&request.input_path).output().map_err(|e| format!("Không chạy được FFprobe: {e}"))?;
+    let has_audio = probe.status.success() && !String::from_utf8_lossy(&probe.stdout).trim().is_empty();
+
+    let output_dir = Path::new(&request.output_directory);
+    fs::create_dir_all(output_dir).map_err(|e| format!("Không tạo được thư mục xuất: {e}"))?;
+    if !output_dir.is_dir() { return Err("Đường dẫn xuất không phải thư mục.".into()); }
+    let stem = Path::new(&request.file_name).file_stem().and_then(|s| s.to_str()).unwrap_or("datedit-export");
+    let clean: String = stem.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
+    let clean = clean.trim_matches('_');
+    let safe_stem = if clean.is_empty() { "datedit-export" } else { clean };
+    let output_path = output_dir.join(format!("{}.{}", safe_stem, request.format));
+
+    let requested = if request.hardware_encoder == "nvenc" { "nvenc" } else { "x264" };
+    let args = ffmpeg_export_args(&request, &output_path, has_audio, requested)?;
+    let mut output = Command::new(&ffmpeg).args(&args).output().map_err(|e| format!("Không khởi chạy được FFmpeg: {e}"))?;
+    let mut encoder_used = requested.to_string();
+    let mut warning = None;
+    if !output.status.success() && requested == "nvenc" {
+        let fallback = ffmpeg_export_args(&request, &output_path, has_audio, "x264")?;
+        output = Command::new(&ffmpeg).args(&fallback).output().map_err(|e| format!("Không khởi chạy được FFmpeg dự phòng: {e}"))?;
+        encoder_used = "x264".into();
+        warning = Some("NVENC không render được; Datedit đã tự chuyển sang CPU libx264.".into());
+    }
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let detail = stderr.lines().rev().find(|line| !line.trim().is_empty()).unwrap_or("FFmpeg không cung cấp chi tiết lỗi.");
+        return Err(format!("FFmpeg xuất video thất bại: {}", detail));
+    }
+    let metadata = fs::metadata(&output_path).map_err(|e| format!("Không đọc được tệp đầu ra: {e}"))?;
+    if metadata.len() == 0 { return Err("FFmpeg hoàn tất nhưng tệp đầu ra rỗng.".into()); }
+    Ok(ExportTimelineResult { output_path: output_path.to_string_lossy().to_string(), file_size_bytes: metadata.len(), encoder_used, warning })
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             verify_binary_paths,
-            probe_video_path
+            probe_video_path,
+            export_timeline
         ])
         .setup(|app| {
             if cfg!(debug_assertions) {
