@@ -970,6 +970,8 @@ if (previewWarning) {
             <ExportPage
               project={activeProject}
               captions={captions}
+              timelineItems={timelineItems}
+              tracks={tracks}
               exportConfig={exportConfig}
               onUpdateConfig={(patch) => setExportConfig((prev) => ({ ...prev, ...patch }))}
               onNotify={pushToast}
