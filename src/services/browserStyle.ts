@@ -24,6 +24,11 @@ export async function analyzeReferenceStyle(
     });
     video.src = url;
     await metadata;
+    await new Promise<void>((resolve, reject) => {
+      if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) return resolve();
+      video.addEventListener('loadeddata', () => resolve(), { once: true });
+      video.addEventListener('error', () => reject(new Error('Không giải mã được frame video tham chiếu.')), { once: true });
+    });
     if (!Number.isFinite(video.duration) || video.duration <= 0) throw new Error('Video tham chiếu không có thời lượng hợp lệ.');
     const canvas = document.createElement('canvas');
     canvas.width = 640;
