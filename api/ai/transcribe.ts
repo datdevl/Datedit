@@ -1,5 +1,6 @@
 type ApiRequest = {
   method?: string;
+  headers?: Record<string, string | string[] | undefined>;
   body?: { audioBase64?: string; language?: string };
 };
 type ApiResponse = {
@@ -8,7 +9,10 @@ type ApiResponse = {
   setHeader: (name: string, value: string) => void;
 };
 
+const requestHistory = new Map<string, number[]>();
+
 export const config = {
+  maxDuration: 60,
   api: {
     bodyParser: {
       sizeLimit: '4mb',
@@ -18,6 +22,13 @@ export const config = {
 
 export default async function handler(req: ApiRequest, res: ApiResponse) {
   res.setHeader('Cache-Control', 'no-store');
+  const forwarded = req.headers?.['x-forwarded-for'];
+  const clientIp = (Array.isArray(forwarded) ? forwarded[0] : forwarded || 'unknown').split(',')[0].trim();
+  const now = Date.now();
+  const recent = (requestHistory.get(clientIp) || []).filter((timestamp) => now - timestamp < 600_000);
+  if (recent.length >= 50) return res.status(429).json({ error: 'Bạn đã gửi quá nhiều yêu cầu AI. Vui lòng đợi 10 phút rồi thử lại.' });
+  recent.push(now);
+  requestHistory.set(clientIp, recent);
   if (req.method !== 'POST') {
     res.setHeader('Allow', 'POST');
     return res.status(405).json({ error: 'Chỉ hỗ trợ POST.' });
