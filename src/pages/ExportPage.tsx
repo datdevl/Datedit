@@ -54,7 +54,7 @@ export function ExportPage({
       setStatusMessage('Hãy nhập tên tệp và thư mục xuất hợp lệ.');
       return;
     }
-    const videoItems = (project.editorState?.timelineItems ?? [])
+    const videoItems = timelineItems
       .filter((item) => item.kind === 'video' && item.trackId === 'track-v1' && tracks.find((track) => track.id === item.trackId)?.visible !== false)
       .sort((a, b) => a.startSec - b.startSec);
     const expectedClipId = `clip-${project.id}`;
@@ -63,9 +63,16 @@ export function ExportPage({
       setStatusMessage('Hiện chỉ hỗ trợ các đoạn cắt từ cùng một video nguồn. Hãy bỏ clip nguồn khác khỏi Timeline.');
       return;
     }
-    const segments = videoItems.length
-      ? videoItems.map((item) => ({ sourceInSec: item.sourceInSec, durationSec: item.durationSec, startSec: item.startSec }))
-      : [{ sourceInSec: 0, durationSec: project.videoSource.durationSec ?? 0, startSec: 0 }];
+    if (videoItems.length === 0) {
+      setRenderState('error');
+      setStatusMessage('Track video chính đang trống hoặc bị ẩn. Hãy thêm clip hoặc bật lại track trước khi xuất.');
+      return;
+    }
+    const segments = videoItems.map((item) => ({
+      sourceInSec: item.sourceInSec,
+      durationSec: item.durationSec,
+      startSec: item.startSec,
+    }));
     if (segments.some((segment) => segment.durationSec <= 0)) {
       setRenderState('error');
       setStatusMessage('Timeline không có đoạn video hợp lệ để xuất.');
