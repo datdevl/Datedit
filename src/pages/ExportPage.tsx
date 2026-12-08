@@ -49,7 +49,7 @@ export function ExportPage({
       return;
     }
     const videoItems = timelineItems
-      .filter((item) => item.kind === 'video' && tracks.find((track) => track.id === item.trackId)?.visible !== false)
+      .filter((item) => item.kind === 'video' && item.trackId === 'track-v1' && tracks.find((track) => track.id === item.trackId)?.visible !== false)
       .sort((a, b) => a.startSec - b.startSec);
     if (!videoItems.length) {
       setRenderState('error');
