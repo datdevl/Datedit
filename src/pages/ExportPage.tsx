@@ -38,10 +38,6 @@ export function ExportPage({
     'Sẵn sàng render Timeline trong trình duyệt.'
   );
 
-  const handleBrowseOutput = async () => {
-    onNotify('Xuất trực tiếp từ trình duyệt', 'Sau khi render, trình duyệt sẽ tự tải tệp WebM xuống thư mục Downloads.', 'info');
-  };
-
   const handleStartExport = async () => {
     if (!videoObjectUrl) {
       setRenderState('error');
@@ -208,25 +204,7 @@ export function ExportPage({
             </div>
           </div>
 
-          <div>
-            <label className="block text-xs text-[#A0A8B8] mb-1.5">Thư mục xuất trên Windows</label>
-            <div className="flex gap-2">
-              <input
-                type="text"
-                value={exportConfig.outputDirectory}
-                onChange={(e) => onUpdateConfig({ outputDirectory: e.target.value })}
-                className="flex-1 px-3 py-2 text-xs font-mono bg-[#0E1014] border border-[#262C38] rounded-md text-[#EDF0F5]"
-              />
-              <button
-                type="button"
-                onClick={handleBrowseOutput}
-                className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#EDF0F5] bg-[#212630] hover:bg-[#2A303D] border border-[#333B4A] rounded-md transition-colors whitespace-nowrap"
-              >
-                <Folder className="w-3.5 h-3.5" />
-                <span>Duyệt (Tauri)</span>
-              </button>
-            </div>
-          </div>
+
         </section>
 
         {/* Right: Summary & Render Progress */}
@@ -248,10 +226,8 @@ export function ExportPage({
                 <dd className="font-mono text-[#EDF0F5]">~{estimatedSizeMb} MB</dd>
               </div>
               <div className="flex justify-between gap-3">
-                <dt className="text-[#6C7587] shrink-0">Đường dẫn xuất</dt>
-                <dd className="font-mono text-[#A0A8B8] truncate">
-                  {exportConfig.outputDirectory}\\{exportConfig.fileName}.{exportConfig.format}
-                </dd>
+                <dt className="text-[#6C7587] shrink-0">Nơi lưu tệp</dt>
+                <dd className="font-mono text-[#A0A8B8] truncate">Downloads · {exportConfig.fileName}.webm</dd>
               </div>
             </dl>
 
