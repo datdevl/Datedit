@@ -730,22 +730,37 @@ async fn export_timeline(request: ExportTimelineRequest) -> Result<ExportTimelin
     let safe_stem = if clean.is_empty() { "datedit-export" } else { clean };
     let output_path = output_dir.join(format!("{}.{}", safe_stem, request.format));
 
+    let subtitle_path = if request.burn_captions && !request.captions.is_empty() {
+        let stamp = UNIX_EPOCH.elapsed().unwrap_or_default().as_millis();
+        let path = std::env::temp_dir().join(format!("datedit-captions-{stamp}.srt"));
+        write_srt(&request.captions, &path)?;
+        Some(path)
+    } else {
+        None
+    };
+
     let requested = if request.hardware_encoder == "nvenc" { "nvenc" } else { "x264" };
-    let args = ffmpeg_export_args(&request, &output_path, has_audio, requested)?;
+    let args = ffmpeg_export_args(&request, &output_path, has_audio, requested, subtitle_path.as_deref())?;
     let mut output = Command::new(&ffmpeg).args(&args).output().map_err(|e| format!("Không khởi chạy được FFmpeg: {e}"))?;
     let mut encoder_used = requested.to_string();
-    let mut warning = None;
+    let mut warning = if request.burn_captions && request.captions.is_empty() {
+        Some("Bạn đã bật ghi cứng phụ đề nhưng dự án chưa có dòng phụ đề.".to_string())
+    } else {
+        None
+    };
     if !output.status.success() && requested == "nvenc" {
-        let fallback = ffmpeg_export_args(&request, &output_path, has_audio, "x264")?;
+        let fallback = ffmpeg_export_args(&request, &output_path, has_audio, "x264", subtitle_path.as_deref())?;
         output = Command::new(&ffmpeg).args(&fallback).output().map_err(|e| format!("Không khởi chạy được FFmpeg dự phòng: {e}"))?;
         encoder_used = "x264".into();
         warning = Some("NVENC không render được; Datedit đã tự chuyển sang CPU libx264.".into());
     }
     if !output.status.success() {
+        if let Some(path) = &subtitle_path { let _ = fs::remove_file(path); }
         let stderr = String::from_utf8_lossy(&output.stderr);
         let detail = stderr.lines().rev().find(|line| !line.trim().is_empty()).unwrap_or("FFmpeg không cung cấp chi tiết lỗi.");
         return Err(format!("FFmpeg xuất video thất bại: {}", detail));
     }
+    if let Some(path) = &subtitle_path { let _ = fs::remove_file(path); }
     let metadata = fs::metadata(&output_path).map_err(|e| format!("Không đọc được tệp đầu ra: {e}"))?;
     if metadata.len() == 0 { return Err("FFmpeg hoàn tất nhưng tệp đầu ra rỗng.".into()); }
     Ok(ExportTimelineResult { output_path: output_path.to_string_lossy().to_string(), file_size_bytes: metadata.len(), encoder_used, warning })
