@@ -721,8 +721,8 @@ if (previewWarning) {
           const duration = segment.end - segment.start;
           rebuilt.push({
             ...item,
-            id: index === 0 ? item.id : \`\${item.id}-ai-\${Date.now()}-\${index}\`,
-            label: index === 0 ? item.label : \`\${item.label} (AI \${index + 1})\`,
+            id: index === 0 ? item.id : `${item.id}-ai-${Date.now()}-${index}`,
+            label: index === 0 ? item.label : `${item.label} (AI ${index + 1})`,
             startSec: Number(timelineCursor.toFixed(3)),
             sourceInSec: Number(segment.start.toFixed(3)),
             durationSec: Number(duration.toFixed(3)),
@@ -754,7 +754,7 @@ if (previewWarning) {
     setSelectedItemId(rebuiltVideo[0]?.id ?? null);
     setPlayheadSec(0);
     setSuggestedCuts((previous) => previous.map((cut) => ({ ...cut, selectedForRemoval: false })));
-    pushToast('Đã áp dụng các đoạn cắt AI', \`Đã loại bỏ \${selected.length} đoạn khỏi video và âm thanh gốc. Kiểm tra Timeline trước khi xuất.\`, 'info');
+    pushToast('Đã áp dụng các đoạn cắt AI', `Đã loại bỏ ${selected.length} đoạn khỏi video và âm thanh gốc. Kiểm tra Timeline trước khi xuất.`, 'info');
   };
 
   const handleToggleCutSelection = (cutId: string) => {
