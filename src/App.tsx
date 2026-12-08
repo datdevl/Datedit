@@ -183,6 +183,7 @@ useEffect(() => {
     setTranscript(activeProject.aiState?.transcript ?? []);
     setSuggestedCuts(activeProject.aiState?.suggestedCuts ?? []);
     setCaptions(activeProject.aiState?.captions ?? []);
+    setCaptionStyle(activeProject.captionStyle ?? DEFAULT_CAPTION_STYLE);
 
     setProjectClips(clips);
     setTimelineItems(
@@ -276,6 +277,7 @@ useEffect(() => {
           suggestedCuts,
           captions,
         },
+        captionStyle,
       };
 
       await projectStorage.saveProject(updatedProject);
@@ -302,6 +304,7 @@ useEffect(() => {
   transcript,
   suggestedCuts,
   captions,
+  captionStyle,
 ]);
 
   const totalDurationSec = useMemo(() => {
@@ -813,8 +816,8 @@ if (previewWarning) {
 
     const isShortForm = style.platform === 'TikTok' || style.platform === 'Shorts' || style.platform === 'Reels';
     const captionCentered = /trung tâm|giữa|căn giữa/i.test(style.captionPreset);
-    setCaptionStyle((previous) => ({
-      ...previous,
+    const nextCaptionStyle: CaptionStyleConfig = {
+      ...captionStyle,
       fontFamily: 'Arial',
       fontSizePx: isShortForm ? 48 : 32,
       fontWeight: /mảnh|thanh lịch/i.test(style.captionPreset) ? '500' : '700',
@@ -825,11 +828,13 @@ if (previewWarning) {
       position: captionCentered ? 'center' : 'bottom',
       uppercase: false,
       strokeWidth: 2,
-    }));
+    };
+    setCaptionStyle(nextCaptionStyle);
 
     const updated: VideoProject = {
       ...activeProject,
       appliedStyleId: styleId,
+      captionStyle: nextCaptionStyle,
       updatedAt: new Date().toISOString(),
     };
     try {
