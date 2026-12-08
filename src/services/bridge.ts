@@ -170,6 +170,18 @@ export const desktopBridge = {
     }
   },
 
+  async createPreviewProxy(inputPath: string, projectId: string): Promise<BridgeResponse<{ path: string }>> {
+    if (!isTauriRuntime()) {
+      return { ok: false, status: 'not_implemented', message: 'Tạo preview proxy chỉ khả dụng trong Datedit Desktop.' };
+    }
+    try {
+      const path = await invoke<string>('create_preview_proxy', { inputPath, projectId });
+      return { ok: true, status: 'implemented', message: 'Đã tạo preview video.', data: { path } };
+    } catch (error) {
+      return { ok: false, status: 'error', message: String(error) };
+    }
+  },
+
   async probeVideoPath(path: string): Promise<BridgeResponse<VideoSourceMetadata>> {
     if (!isTauriRuntime()) {
       return {
