@@ -28,6 +28,7 @@ import {
 } from './services/demoData';
 import { projectStorage } from './services/projectStorage';
 import { desktopBridge } from './services/bridge';
+import { analyzeVideoInBrowser } from './services/browserAi';
 import { CutReason, SuggestedCutSegment, TranscriptLine } from './types/ai';
 import {
   CaptionSegment,
@@ -637,29 +638,27 @@ if (previewWarning) {
   };
 
   const handleRunAiAnalysis = async () => {
-    if (!activeProject) return;
-    const inputPath = activeProject.videoSource.windowsPath;
-    if (!inputPath || inputPath === activeProject.videoSource.fileName) {
-      pushToast('Không có đường dẫn video', 'Hãy tạo dự án bằng hộp thoại Import của Datedit Desktop để WhisperX đọc được tệp nguồn.', 'warning');
+    if (!activeProject || !activeVideoObjectUrl) {
+      pushToast('Chưa có video nguồn', 'Hãy import video vào dự án trước khi chạy AI.', 'warning');
       return;
     }
-    const result = await desktopBridge.runAiAnalysis({
-      inputPath,
-      model: settings.whisperxModel,
-      language: settings.language,
-      computeDevice: settings.computeDevice,
-    });
-    if (!result.ok || !result.data) {
-      pushToast('Phân tích WhisperX thất bại', result.message, 'error');
-      return;
+    try {
+      const result = await analyzeVideoInBrowser(
+        activeVideoObjectUrl,
+        settings.language,
+        (message) => pushToast('Đang phân tích AI', message, 'info')
+      );
+      setTranscript(result.transcript);
+      setSuggestedCuts(result.suggestedCuts);
+      pushToast(
+        'Phân tích AI hoàn tất',
+        `${result.transcript.length} đoạn transcript · ${result.suggestedCuts.length} đề xuất cắt. ${result.warnings.join(' ')}`,
+        'info'
+      );
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      pushToast('Phân tích AI thất bại', message, 'error');
     }
-    setTranscript(result.data.transcript);
-    setSuggestedCuts(result.data.suggestedCuts);
-    pushToast(
-      'Phân tích video hoàn tất',
-      `${result.data.transcript.length} đoạn transcript · ${result.data.suggestedCuts.length} đề xuất cắt.${result.data.warnings.length ? ' ' + result.data.warnings.join(' ') : ''}`,
-      'info'
-    );
   };
 
   const handleGenerateCaptions = () => {
