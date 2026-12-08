@@ -6,7 +6,7 @@ import { AiProviderId, AppSettings, ComputeDevice } from '../types/settings';
 
 interface SettingsPageProps {
   settings: AppSettings;
-  onUpdateSettings: (next: AppSettings) => void;
+  onUpdateSettings: (next: AppSettings) => void | Promise<void>;
   onNotify: (title: string, message: string, level?: ToastLevel) => void;
 }
 
@@ -18,13 +18,8 @@ export function SettingsPage({
   const [draft, setDraft] = useState<AppSettings>(settings);
   const [isInstallingWhisperX, setIsInstallingWhisperX] = useState(false);
 
-  const handleSaveUiPreferences = () => {
-    onUpdateSettings(draft);
-    onNotify(
-      'Đã cập nhật tùy chọn giao diện',
-      'Cấu hình UI đã lưu trong phiên làm việc hiện tại. Lưu vĩnh viễn vào tệp cấu hình Windows cần Tauri backend.',
-      'info'
-    );
+  const handleSaveUiPreferences = async () => {
+    await onUpdateSettings(draft);
   };
 
  
@@ -88,9 +83,11 @@ const handleVerifyBinaries = async () => {
   };
 
   const handlePickDataDir = async () => {
-    const res = await desktopBridge.pickDirectory('app-data');
-    if (!res.ok) {
-      onNotify('Chọn thư mục dữ liệu — Chưa triển khai', res.message, 'warning');
+    const res = await desktopBridge.pickDirectory('Chọn thư mục dữ liệu Datedit');
+    if (res.ok && res.data) {
+      setDraft((previous) => ({ ...previous, dataDirectory: res.data!.path }));
+    } else if (res.status !== 'cancelled') {
+      onNotify('Không chọn được thư mục dữ liệu', res.message, 'warning');
     }
   };
 
