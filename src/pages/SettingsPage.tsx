@@ -96,7 +96,7 @@ const handleVerifyBinaries = async () => {
       <div className="pb-5 border-b border-[#262C38]">
         <h1 className="text-xl font-bold text-white">Cài đặt hệ thống (Settings)</h1>
         <p className="mt-1 text-sm text-[#A0A8B8]">
-          Cấu hình AI provider, đường dẫn FFmpeg, mô hình WhisperX, GPU/CPU và thư mục dữ liệu Windows.
+          Cấu hình ngôn ngữ và trạng thái AI của Datedit Web. Video và dự án được lưu trong IndexedDB của trình duyệt.
         </p>
       </div>
 
@@ -107,14 +107,13 @@ const handleVerifyBinaries = async () => {
             <KeyRound className="w-4 h-4 text-[#2F81F7]" />
             <span>AI Provider & chế độ xử lý</span>
           </h2>
-          <span className="text-xs text-[#F97316]">WhisperX cục bộ · Không cần API Key</span>
+          <span className="text-xs text-[#F97316]">Gemini AI · API key phía máy chủ</span>
         </div>
 
         <div className="flex items-start gap-2.5 p-3 rounded-md bg-[#0E1014] border border-[#262C38] text-xs text-[#A0A8B8]">
           <ShieldAlert className="w-4 h-4 text-[#F97316] mt-0.5 shrink-0" />
           <p className="leading-relaxed">
-            AI Editing hiện dùng WhisperX chạy trực tiếp trên máy Windows nên không cần API Key, không gửi video lên cloud.
-            Các lựa chọn Gemini/OpenAI/Claude bên dưới chỉ là cấu hình dành cho tích hợp cloud trong tương lai.
+            AI Editing hiện trích xuất âm thanh trong trình duyệt và gửi từng đoạn âm thanh tới Gemini qua API máy chủ Vercel. API key không được đưa vào mã JavaScript phía trình duyệt. Hãy cấu hình GEMINI_API_KEY trong Vercel → Project Settings → Environment Variables.
           </p>
         </div>
 
@@ -136,11 +135,12 @@ const handleVerifyBinaries = async () => {
           </div>
 
           <div className="flex items-center rounded-md bg-[#0E1014] border border-[#262C38] px-3 py-3 text-xs text-[#A0A8B8]">
-            WhisperX local không sử dụng API Key. Cài đặt mô hình trong mục “WhisperX cục bộ” bên dưới.
+            Datedit Web sử dụng Gemini API đã cấu hình ở máy chủ. Không nhập API key vào trình duyệt.
           </div>
         </div>
       </section>
 
+      {desktopBridge.getCapabilities().tauriConnected && (
       {/* Section 2: FFmpeg & WhisperX & GPU/CPU */}
       <section className="bg-[#15181F] border border-[#262C38] rounded-lg p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -230,9 +230,11 @@ const handleVerifyBinaries = async () => {
         </div>
       </section>
 
+      )}
+
       {/* Section 3: Language & Data Directory */}
       <section className="bg-[#15181F] border border-[#262C38] rounded-lg p-5 space-y-4">
-        <h2 className="text-sm font-semibold text-white">Ngôn ngữ & Thư mục dữ liệu Windows</h2>
+        <h2 className="text-sm font-semibold text-white">Ngôn ngữ & lưu trữ</h2>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
@@ -249,6 +251,7 @@ const handleVerifyBinaries = async () => {
             </select>
           </div>
 
+          {desktopBridge.getCapabilities().tauriConnected && (
           <div>
             <label className="block text-xs text-[#A0A8B8] mb-1.5">Thư mục dữ liệu cục bộ</label>
             <div className="flex gap-2">
@@ -267,7 +270,8 @@ const handleVerifyBinaries = async () => {
                 <span>Duyệt</span>
               </button>
             </div>
-          </div>
+          </div
+          )}>
         </div>
       </section>
 
