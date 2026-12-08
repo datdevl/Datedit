@@ -97,6 +97,7 @@ export function VideoEditorPage({
   const [clipFilter, setClipFilter] = useState<'all' | 'video' | 'audio'>('all');
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
   const relinkInputRef = useRef<HTMLInputElement | null>(null);
 
   const fps = project.videoSource.fps ?? 30;
@@ -110,6 +111,17 @@ export function VideoEditorPage({
   const sourceTimeForPlayhead = activeTimelineVideo
     ? activeTimelineVideo.sourceInSec + (playheadSec - activeTimelineVideo.startSec)
     : 0;
+  const activeTimelineAudio = timelineItems.find(
+    (item) => item.kind === 'audio' && playheadSec >= item.startSec && playheadSec < item.startSec + item.durationSec
+  );
+  const activeAudioTrack = activeTimelineAudio
+    ? tracks.find((track) => track.id === activeTimelineAudio.trackId)
+    : undefined;
+  const sourceAudioTime = activeTimelineAudio
+    ? activeTimelineAudio.sourceInSec + (playheadSec - activeTimelineAudio.startSec)
+    : 0;
+  const audioIsMuted = !activeTimelineAudio || Boolean(activeAudioTrack?.muted) || activeAudioTrack?.visible === false;
+  const audioVolume = Math.max(0, Math.min(1, (activeTimelineAudio?.volume ?? 100) / 100));
 
   const totalDurationSec = Math.max(
     project.videoSource.durationSec ?? 0,
@@ -144,6 +156,22 @@ export function VideoEditorPage({
       el.currentTime = sourceTimeForPlayhead;
     }
   }, [playheadSec, canPlayRealVideo, timelineItems, isPlaying, activeTimelineVideo, sourceTimeForPlayhead, onSeek, onPlayStateChange]);
+
+  // Use a separate audio element so track mute/volume and audio trims are respected.
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio || !canPlayRealVideo) return;
+    audio.muted = audioIsMuted;
+    audio.volume = audioVolume;
+    if (activeTimelineAudio && Math.abs(audio.currentTime - sourceAudioTime) > 0.35) {
+      audio.currentTime = sourceAudioTime;
+    }
+    if (isPlaying && activeTimelineAudio && !audioIsMuted) {
+      audio.play().catch(() => undefined);
+    } else {
+      audio.pause();
+    }
+  }, [playheadSec, canPlayRealVideo, isPlaying, activeTimelineAudio, sourceAudioTime, audioIsMuted, audioVolume]);
 
   const handlePreviewTimeUpdate = (sourceSec: number) => {
     const item = primaryVideoItems.find(
@@ -363,6 +391,7 @@ export function VideoEditorPage({
                   ref={videoRef}
                   src={videoObjectUrl}
                   playsInline
+                  muted
                   onTimeUpdate={(e) => handlePreviewTimeUpdate(e.currentTarget.currentTime)}
                   onEnded={() => onPlayStateChange(false)}
                   className="w-full h-full object-contain bg-black"
@@ -389,6 +418,15 @@ export function VideoEditorPage({
                     <span>Chọn lại tệp video</span>
                   </button>
                 </div>
+              )}
+
+              {videoObjectUrl && (
+                <audio
+                  ref={audioRef}
+                  src={videoObjectUrl}
+                  preload="auto"
+                  className="hidden"
+                />
               )}
 
               {/* Safe Zone Guides */}
