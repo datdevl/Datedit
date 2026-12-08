@@ -2,6 +2,8 @@
 import { invoke } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
 import { VideoSourceMetadata } from '../types/project';
+import { SuggestedCutSegment, TranscriptLine } from '../types/ai';
+import { AppSettings } from '../types/settings';
 
 export interface BridgeResponse<T = undefined> {
   ok: boolean;
@@ -27,6 +29,20 @@ export interface ExportTimelineResult {
   fileSizeBytes: number;
   encoderUsed: string;
   warning: string | null;
+}
+
+
+export interface AiAnalysisRequest {
+  inputPath: string;
+  model: AppSettings['whisperxModel'];
+  language: AppSettings['language'];
+  computeDevice: AppSettings['computeDevice'];
+}
+
+export interface AiAnalysisResult {
+  transcript: TranscriptLine[];
+  suggestedCuts: SuggestedCutSegment[];
+  warnings: string[];
 }
 
 export interface SystemCapabilities {
@@ -189,12 +205,16 @@ export const desktopBridge = {
     };
   },
 
-  async runAiAnalysis(_projectId: string): Promise<BridgeResponse> {
-    return {
-      ok: false,
-      status: 'not_implemented',
-      message: 'Phân tích AI và WhisperX chưa được kết nối.',
-    };
+  async runAiAnalysis(request: AiAnalysisRequest): Promise<BridgeResponse<AiAnalysisResult>> {
+    if (!isTauriRuntime()) {
+      return { ok: false, status: 'not_implemented', message: 'WhisperX cục bộ chỉ chạy trong Datedit Desktop.' };
+    }
+    try {
+      const data = await invoke<AiAnalysisResult>('analyze_video_audio', { request });
+      return { ok: true, status: 'implemented', message: 'WhisperX đã phân tích video.', data };
+    } catch (error) {
+      return { ok: false, status: 'error', message: String(error) };
+    }
   },
 
   async cloneStyleFromReference(_referencePath: string): Promise<BridgeResponse> {
