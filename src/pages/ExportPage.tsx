@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { ToastLevel } from '../hooks/useToast';
 import { desktopBridge } from '../services/bridge';
 import { VideoProject } from '../types/project';
-import { CaptionSegment } from '../types/editor';
+import { CaptionSegment, TimelineItem, TimelineTrack } from '../types/editor';
 import {
   ExportConfig,
   ExportFormat,
@@ -15,6 +15,8 @@ import { formatShortDuration } from '../utils/timecode';
 interface ExportPageProps {
   project: VideoProject;
   captions: CaptionSegment[];
+  timelineItems: TimelineItem[];
+  tracks: TimelineTrack[];
   exportConfig: ExportConfig;
   onUpdateConfig: (patch: Partial<ExportConfig>) => void;
   onNotify: (title: string, message: string, level?: ToastLevel) => void;
@@ -23,6 +25,8 @@ interface ExportPageProps {
 export function ExportPage({
   project,
   captions,
+  timelineItems,
+  tracks,
   exportConfig,
   onUpdateConfig,
   onNotify,
@@ -51,7 +55,7 @@ export function ExportPage({
       return;
     }
     const videoItems = (project.editorState?.timelineItems ?? [])
-      .filter((item) => item.kind === 'video')
+      .filter((item) => item.kind === 'video' && item.trackId === 'track-v1' && tracks.find((track) => track.id === item.trackId)?.visible !== false)
       .sort((a, b) => a.startSec - b.startSec);
     const expectedClipId = `clip-${project.id}`;
     if (videoItems.some((item) => item.clipId !== expectedClipId)) {
@@ -79,6 +83,15 @@ export function ExportPage({
       quality: exportConfig.quality,
       hardwareEncoder: exportConfig.hardwareEncoder,
       burnCaptions: exportConfig.burnCaptions,
+      audioSegments: timelineItems
+        .filter((item) => item.kind === 'audio')
+        .map((item) => ({
+          sourceInSec: item.sourceInSec,
+          durationSec: item.durationSec,
+          startSec: item.startSec,
+          volume: item.volume ?? 100,
+          muted: tracks.find((track) => track.id === item.trackId)?.muted ?? false,
+        })),
       captions: captions.map((caption) => ({ startSec: caption.startSec, endSec: caption.endSec, text: caption.text })),
       segments,
     });
