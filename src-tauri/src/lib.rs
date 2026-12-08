@@ -328,10 +328,16 @@ fn run_ai_analysis(app: tauri::AppHandle, request: AiAnalysisRequest) -> Result<
         return Err(format!("Không tìm thấy WhisperX worker: {}", worker.display()));
     }
 
-    let venv_python = Path::new(env!("CARGO_MANIFEST_DIR"))
+    let app_data_python = app.path().app_data_dir()
+        .ok()
+        .map(|dir| dir.join(".venv-ai").join("Scripts").join("python.exe"))
+        .filter(|path| path.is_file());
+    let development_python = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../.venv-ai/Scripts/python.exe");
-    let mut command = if venv_python.is_file() {
-        Command::new(venv_python)
+    let selected_python = app_data_python
+        .or_else(|| development_python.is_file().then_some(development_python));
+    let mut command = if let Some(python) = selected_python {
+        Command::new(python)
     } else {
         Command::new("python")
     };
