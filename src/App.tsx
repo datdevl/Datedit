@@ -28,6 +28,7 @@ import {
 } from './services/demoData';
 import { projectStorage } from './services/projectStorage';
 import { desktopBridge } from './services/bridge';
+import { analyzeVideoInBrowser } from './services/browserAi';
 import { CutReason, SuggestedCutSegment, TranscriptLine } from './types/ai';
 import {
   CaptionSegment,
@@ -182,6 +183,7 @@ useEffect(() => {
     setTranscript(activeProject.aiState?.transcript ?? []);
     setSuggestedCuts(activeProject.aiState?.suggestedCuts ?? []);
     setCaptions(activeProject.aiState?.captions ?? []);
+    setCaptionStyle(activeProject.captionStyle ?? DEFAULT_CAPTION_STYLE);
 
     setProjectClips(clips);
     setTimelineItems(
@@ -275,6 +277,7 @@ useEffect(() => {
           suggestedCuts,
           captions,
         },
+        captionStyle,
       };
 
       await projectStorage.saveProject(updatedProject);
@@ -301,6 +304,7 @@ useEffect(() => {
   transcript,
   suggestedCuts,
   captions,
+  captionStyle,
 ]);
 
   const totalDurationSec = useMemo(() => {
@@ -637,29 +641,27 @@ if (previewWarning) {
   };
 
   const handleRunAiAnalysis = async () => {
-    if (!activeProject) return;
-    const inputPath = activeProject.videoSource.windowsPath;
-    if (!inputPath || inputPath === activeProject.videoSource.fileName) {
-      pushToast('Không có đường dẫn video', 'Hãy tạo dự án bằng hộp thoại Import của Datedit Desktop để WhisperX đọc được tệp nguồn.', 'warning');
+    if (!activeProject || !activeVideoObjectUrl) {
+      pushToast('Chưa có video nguồn', 'Hãy import video vào dự án trước khi chạy AI.', 'warning');
       return;
     }
-    const result = await desktopBridge.runAiAnalysis({
-      inputPath,
-      model: settings.whisperxModel,
-      language: settings.language,
-      computeDevice: settings.computeDevice,
-    });
-    if (!result.ok || !result.data) {
-      pushToast('Phân tích WhisperX thất bại', result.message, 'error');
-      return;
+    try {
+      const result = await analyzeVideoInBrowser(
+        activeVideoObjectUrl,
+        settings.language,
+        (message) => pushToast('Đang phân tích AI', message, 'info')
+      );
+      setTranscript(result.transcript);
+      setSuggestedCuts(result.suggestedCuts);
+      pushToast(
+        'Phân tích AI hoàn tất',
+        `${result.transcript.length} đoạn transcript · ${result.suggestedCuts.length} đề xuất cắt. ${result.warnings.join(' ')}`,
+        'info'
+      );
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      pushToast('Phân tích AI thất bại', message, 'error');
     }
-    setTranscript(result.data.transcript);
-    setSuggestedCuts(result.data.suggestedCuts);
-    pushToast(
-      'Phân tích video hoàn tất',
-      `${result.data.transcript.length} đoạn transcript · ${result.data.suggestedCuts.length} đề xuất cắt.${result.data.warnings.length ? ' ' + result.data.warnings.join(' ') : ''}`,
-      'info'
-    );
   };
 
   const handleGenerateCaptions = () => {
@@ -803,30 +805,46 @@ if (previewWarning) {
 
   const handleApplyStyle = async (styleId: string) => {
     if (!activeProject) {
-      pushToast(
-        'Chưa có dự án đang mở',
-        'Vui lòng tạo hoặc mở một dự án trước khi áp dụng phong cách dựng video.',
-        'warning'
-      );
+      pushToast('Chưa có dự án đang mở', 'Vui lòng tạo hoặc mở một dự án trước khi áp dụng phong cách dựng video.', 'warning');
       return;
     }
+    const style = VIDEO_STYLES_17.find((item) => item.id === styleId);
+    if (!style) {
+      pushToast('Không tìm thấy preset', 'Preset phong cách này không còn tồn tại.', 'error');
+      return;
+    }
+
+    const isShortForm = style.platform === 'TikTok' || style.platform === 'Shorts' || style.platform === 'Reels';
+    const captionCentered = /trung tâm|giữa|căn giữa/i.test(style.captionPreset);
+    const nextCaptionStyle: CaptionStyleConfig = {
+      ...captionStyle,
+      fontFamily: 'Arial',
+      fontSizePx: isShortForm ? 48 : 32,
+      fontWeight: /mảnh|thanh lịch/i.test(style.captionPreset) ? '500' : '700',
+      textColor: '#FFFFFF',
+      highlightColor: style.previewAccent === 'orange' ? '#F97316' : '#2F81F7',
+      backgroundColor: '#000000',
+      backgroundOpacity: 0.58,
+      position: captionCentered ? 'center' : 'bottom',
+      uppercase: false,
+      strokeWidth: 2,
+    };
+    setCaptionStyle(nextCaptionStyle);
 
     const updated: VideoProject = {
       ...activeProject,
       appliedStyleId: styleId,
+      captionStyle: nextCaptionStyle,
       updatedAt: new Date().toISOString(),
     };
     try {
       await projectStorage.saveProject(updated);
       setProjects((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
-      const style = VIDEO_STYLES_17.find((s) => s.id === styleId);
-      if (style) {
-        pushToast(
-          `Đã áp dụng phong cách: ${style.name}`,
-          `Đã lưu phong cách (${style.platform} · ${style.cutInterval}) vào dự án "${updated.name}".`,
-          'info'
-        );
-      }
+      pushToast(
+        `Đã áp dụng phong cách: ${style.name}`,
+        `Đã cập nhật kiểu phụ đề (${isShortForm ? '48px' : '32px'} · ${captionCentered ? 'giữa' : 'dưới'}), màu nhấn và lưu preset vào dự án. Nhịp cắt và màu video vẫn cần chỉnh riêng.`,
+        'info'
+      );
     } catch {
       pushToast('Lưu phong cách thất bại', 'Không thể cập nhật dự án vào IndexedDB.', 'error');
     }
@@ -1002,7 +1020,9 @@ if (previewWarning) {
           (activeProject ? (
             <ExportPage
               project={activeProject}
+              videoObjectUrl={activeVideoObjectUrl}
               captions={captions}
+              captionStyle={captionStyle}
               timelineItems={timelineItems}
               tracks={tracks}
               exportConfig={exportConfig}

@@ -2,7 +2,7 @@ export type AiProviderId = 'openai' | 'gemini' | 'anthropic' | 'local-ollama';
 
 export type ComputeDevice = 'auto' | 'cuda-gpu' | 'cpu';
 
-export type ExportFormat = 'mp4' | 'mov' | 'mkv';
+export type ExportFormat = 'webm';
 export type ExportResolution = '1280x720' | '1920x1080' | '3840x2160';
 export type ExportQuality = 'draft' | 'balanced' | 'high' | 'master';
 

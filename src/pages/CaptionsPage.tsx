@@ -42,7 +42,7 @@ export function CaptionsPage({
         <div>
           <h1 className="text-xl font-bold text-white">Phụ đề (Captions)</h1>
           <p className="mt-1 text-sm text-[#A0A8B8]">
-            Chỉnh sửa nội dung, thời gian hiển thị và thiết lập kiểu chữ phụ đề · Tạo phụ đề từ transcript WhisperX hoặc chỉnh sửa thủ công.
+            Chỉnh sửa nội dung, thời gian hiển thị và thiết lập kiểu chữ phụ đề · Tạo phụ đề từ transcript Gemini AI hoặc chỉnh sửa thủ công.
           </p>
         </div>
 
@@ -62,7 +62,7 @@ export function CaptionsPage({
             className="flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#2F81F7] hover:bg-[#256EDB] rounded-md transition-colors whitespace-nowrap"
           >
             <Sparkles className="w-4 h-4" />
-            <span>Tạo phụ đề bằng WhisperX</span>
+            <span>Tạo phụ đề từ Gemini AI</span>
           </button>
         </div>
       </section>

@@ -100,7 +100,7 @@ const [selectedVideoPath, setSelectedVideoPath] = useState<string | null>(null);
   const processSelectedFile = async (file: File) => {
     if (!isSupportedVideoFile(file)) {
       setErrorMsg(
-        'Định dạng tệp không được hỗ trợ. Vui lòng chọn video MP4, MOV, MKV, AVI hoặc WebM.'
+        'Định dạng tệp không được hỗ trợ. Vui lòng chọn video MP4 (H.264) hoặc WebM được trình duyệt hỗ trợ.'
       );
       onNotify(
         'Định dạng không hợp lệ',
@@ -120,6 +120,10 @@ const [selectedVideoPath, setSelectedVideoPath] = useState<string | null>(null);
 
     try {
       const result = await probeVideoFile(file);
+      if (!desktopBridge.getCapabilities().tauriConnected && !result.metadata.browserPlayable) {
+        URL.revokeObjectURL(result.previewObjectUrl);
+        throw new Error('Trình duyệt không giải mã được video này. Hãy dùng MP4 (H.264/AAC) hoặc WebM (VP8/VP9 + Opus).');
+      }
       setSelectedFile(file);
       setVideoMeta(result.metadata);
       setThumbnailDataUrl(result.thumbnailDataUrl);
@@ -128,9 +132,10 @@ const [selectedVideoPath, setSelectedVideoPath] = useState<string | null>(null);
       if (!name.trim()) {
         setName(file.name.replace(/\.[^/.]+$/, ''));
       }
-    } catch {
-      setErrorMsg('Không thể đọc thông tin tệp video đã chọn.');
-      onNotify('Lỗi đọc video', 'Không thể đọc metadata từ tệp video này.', 'error');
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Không thể đọc thông tin tệp video đã chọn.';
+      setErrorMsg(message);
+      onNotify('Lỗi đọc video', message, 'error');
     } finally {
       setIsProbing(false);
     }
@@ -326,7 +331,7 @@ const handlePickVideo = async () => {
             <div>
               <h2 className="text-sm font-semibold text-white">1. Chọn video nguồn từ máy tính</h2>
               <p className="text-xs text-[#6C7587] mt-0.5">
-                Hỗ trợ MP4, MOV, MKV, AVI, WebM · Đọc trực tiếp thông số thật từ tệp đã chọn.
+                Khuyên dùng MP4 (H.264/AAC) hoặc WebM · Trình duyệt phải giải mã được video để preview và render.
               </p>
             </div>
 

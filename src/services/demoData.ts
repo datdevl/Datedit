@@ -584,14 +584,14 @@ export const VIDEO_STYLES_17: EditingStylePreset[] = [
 ];
 
 export const DEFAULT_EXPORT_CONFIG: ExportConfig = {
-  format: 'mp4',
+  format: 'webm',
   resolution: '1920x1080',
   fps: 30,
   quality: 'high',
   outputDirectory: 'D:\\DateditExports',
   fileName: 'Setup_Goc_Lam_Viec_Final',
   burnCaptions: true,
-  hardwareEncoder: 'nvenc',
+  hardwareEncoder: 'x264',
 };
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
