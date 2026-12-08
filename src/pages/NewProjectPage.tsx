@@ -132,9 +132,10 @@ const [selectedVideoPath, setSelectedVideoPath] = useState<string | null>(null);
       if (!name.trim()) {
         setName(file.name.replace(/\.[^/.]+$/, ''));
       }
-    } catch {
-      setErrorMsg('Không thể đọc thông tin tệp video đã chọn.');
-      onNotify('Lỗi đọc video', 'Không thể đọc metadata từ tệp video này.', 'error');
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Không thể đọc thông tin tệp video đã chọn.';
+      setErrorMsg(message);
+      onNotify('Lỗi đọc video', message, 'error');
     } finally {
       setIsProbing(false);
     }
