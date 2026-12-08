@@ -76,11 +76,12 @@ export async function exportTimelineInBrowser(options: BrowserExportOptions): Pr
   if (!ctx) throw new Error('Không khởi tạo được Canvas renderer.');
 
   const video = document.createElement('video');
-  video.src = options.videoUrl;
   video.preload = 'auto';
   video.playsInline = true;
   video.crossOrigin = 'anonymous';
-  await waitFor(video, 'loadedmetadata');
+  const metadataReady = waitFor(video, 'loadedmetadata');
+  video.src = options.videoUrl;
+  await metadataReady;
   if (!Number.isFinite(video.duration) || video.duration <= 0) throw new Error('Video nguồn không có thời lượng hợp lệ.');
 
   const videoSegments = options.timelineItems
@@ -147,8 +148,11 @@ export async function exportTimelineInBrowser(options: BrowserExportOptions): Pr
         timelineCursor += gap;
       }
 
-      video.currentTime = segment.sourceInSec;
-      await waitFor(video, 'seeked');
+      if (Math.abs(video.currentTime - segment.sourceInSec) > 0.02) {
+        const seekComplete = waitFor(video, 'seeked');
+        video.currentTime = segment.sourceInSec;
+        await seekComplete;
+      }
       const audioTrack = options.tracks.find((track) => track.id === segment.trackId);
       const audioItem = options.timelineItems.find((item) => item.kind === 'audio' && item.clipId === segment.clipId && timelineCursor >= item.startSec && timelineCursor < item.startSec + item.durationSec);
       video.muted = Boolean(audioTrack?.muted || !audioItem || options.tracks.find((track) => track.id === audioItem.trackId)?.muted);
