@@ -293,6 +293,73 @@ fn probe_video_path(path: String) -> Result<VideoProbeMetadata, String> {
 
 
 
+
+fn install_whisperx_runtime(app: tauri::AppHandle) -> Result<String, String> {
+    let app_data = app.path().app_data_dir()
+        .map_err(|error| format!("Không truy cập được thư mục dữ liệu Datedit: {error}"))?;
+    fs::create_dir_all(&app_data)
+        .map_err(|error| format!("Không tạo được thư mục dữ liệu: {error}"))?;
+    let venv_dir = app_data.join(".venv-ai");
+    let venv_python = venv_dir.join("Scripts").join("python.exe");
+
+    if !venv_python.is_file() {
+        let create = Command::new("py")
+            .args(["-3.11", "-m", "venv"])
+            .arg(&venv_dir)
+            .output()
+            .or_else(|_| {
+                Command::new("python")
+                    .args(["-m", "venv"])
+                    .arg(&venv_dir)
+                    .output()
+            })
+            .map_err(|error| format!("Không khởi chạy được Python để tạo môi trường AI: {error}"))?;
+        if !create.status.success() {
+            let detail = String::from_utf8_lossy(&create.stderr);
+            return Err(format!("Không tạo được môi trường Python 3.11: {}", detail.trim()));
+        }
+    }
+
+    let bundled_requirements = app.path().resource_dir()
+        .ok()
+        .map(|dir| dir.join("requirements-ai.txt"))
+        .filter(|path| path.is_file());
+    let source_requirements = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../python/requirements-ai.txt");
+    let requirements = bundled_requirements.unwrap_or(source_requirements);
+    if !requirements.is_file() {
+        return Err(format!("Không tìm thấy requirements WhisperX: {}", requirements.display()));
+    }
+
+    let pip_upgrade = Command::new(&venv_python)
+        .args(["-m", "pip", "install", "--upgrade", "pip"])
+        .output()
+        .map_err(|error| format!("Không chạy được pip: {error}"))?;
+    if !pip_upgrade.status.success() {
+        let detail = String::from_utf8_lossy(&pip_upgrade.stderr);
+        return Err(format!("Không cập nhật được pip: {}", detail.trim()));
+    }
+
+    let install = Command::new(&venv_python)
+        .args(["-m", "pip", "install", "-r"])
+        .arg(&requirements)
+        .output()
+        .map_err(|error| format!("Không chạy được pip cài WhisperX: {error}"))?;
+    if !install.status.success() {
+        let detail = String::from_utf8_lossy(&install.stderr);
+        let summary = detail.lines().rev().take(12).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\\n");
+        return Err(format!("Cài WhisperX thất bại. Kiểm tra kết nối mạng và Python 3.11.\\n{summary}"));
+    }
+    Ok(format!("WhisperX đã được cài trong môi trường riêng: {}", venv_dir.display()))
+}
+
+#[tauri::command]
+async fn install_whisperx(app: tauri::AppHandle) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || install_whisperx_runtime(app))
+        .await
+        .map_err(|error| format!("Tiến trình cài WhisperX bị gián đoạn: {error}"))?
+}
+
 fn render_preview_proxy(app: tauri::AppHandle, input_path: String, project_id: String) -> Result<String, String> {
     if !Path::new(&input_path).is_file() {
         return Err("Không tìm thấy video nguồn để tạo preview.".into());
@@ -569,7 +636,8 @@ pub fn run() {
             probe_video_path,
             export_timeline,
             analyze_video_audio,
-            create_preview_proxy
+            create_preview_proxy,
+            install_whisperx
         ])
         .setup(|app| {
             if cfg!(debug_assertions) {
