@@ -696,44 +696,65 @@ if (previewWarning) {
       return;
     }
 
-    let nextTimelineStart = 0;
-    const rebuilt: TimelineItem[] = [];
-    for (const item of mainVideo) {
-      const sourceStart = item.sourceInSec;
-      const sourceEnd = sourceStart + item.durationSec;
-      let cursor = sourceStart;
-      const cuts = selected.filter((cut) => cut.endSec > sourceStart && cut.startSec < sourceEnd);
-      const kept: Array<{ start: number; end: number }> = [];
-      for (const cut of cuts) {
-        const cutStart = Math.max(sourceStart, cut.startSec);
-        const cutEnd = Math.min(sourceEnd, cut.endSec);
-        if (cutStart > cursor + 0.02) kept.push({ start: cursor, end: cutStart });
-        cursor = Math.max(cursor, cutEnd);
+    const rebuildTrack = (items: TimelineItem[]) => {
+      let timelineCursor = 0;
+      const rebuilt: TimelineItem[] = [];
+      for (const item of items) {
+        const sourceStart = item.sourceInSec;
+        const sourceEnd = sourceStart + item.durationSec;
+        let sourceCursor = sourceStart;
+        const relevantCuts = selected.filter(
+          (cut) => cut.endSec > sourceStart && cut.startSec < sourceEnd
+        );
+        const kept: Array<{ start: number; end: number }> = [];
+        for (const cut of relevantCuts) {
+          const cutStart = Math.max(sourceStart, cut.startSec);
+          const cutEnd = Math.min(sourceEnd, cut.endSec);
+          if (cutStart > sourceCursor + 0.02) kept.push({ start: sourceCursor, end: cutStart });
+          sourceCursor = Math.max(sourceCursor, cutEnd);
+        }
+        if (sourceCursor < sourceEnd - 0.02) {
+          kept.push({ start: sourceCursor, end: sourceEnd });
+        }
+        for (let index = 0; index < kept.length; index += 1) {
+          const segment = kept[index];
+          const duration = segment.end - segment.start;
+          rebuilt.push({
+            ...item,
+            id: index === 0 ? item.id : \`\${item.id}-ai-\${Date.now()}-\${index}\`,
+            label: index === 0 ? item.label : \`\${item.label} (AI \${index + 1})\`,
+            startSec: Number(timelineCursor.toFixed(3)),
+            sourceInSec: Number(segment.start.toFixed(3)),
+            durationSec: Number(duration.toFixed(3)),
+          });
+          timelineCursor += duration;
+        }
       }
-      if (cursor < sourceEnd - 0.02) kept.push({ start: cursor, end: sourceEnd });
-      for (let index = 0; index < kept.length; index += 1) {
-        const segment = kept[index];
-        const duration = segment.end - segment.start;
-        rebuilt.push({
-          ...item,
-          id: index === 0 ? item.id : `${item.id}-ai-${Date.now()}-${index}`,
-          label: index === 0 ? item.label : `${item.label} (AI ${index + 1})`,
-          startSec: Number(nextTimelineStart.toFixed(3)),
-          sourceInSec: Number(segment.start.toFixed(3)),
-          durationSec: Number(duration.toFixed(3)),
-        });
-        nextTimelineStart += duration;
-      }
+      return rebuilt;
+    };
+
+    const mainAudio = timelineItems
+      .filter((item) => item.kind === 'audio' && item.trackId === 'track-a1')
+      .sort((a, b) => a.startSec - b.startSec);
+    const rebuiltVideo = rebuildTrack(mainVideo);
+    const rebuiltAudio = rebuildTrack(mainAudio);
+    if (rebuiltVideo.length === 0) {
+      pushToast('Không thể áp dụng cắt AI', 'Các đoạn được chọn sẽ xóa toàn bộ video. Hãy bỏ chọn một số đoạn.', 'warning');
+      return;
     }
 
     setTimelineItems((previous) => [
-      ...previous.filter((item) => !(item.kind === 'video' && item.trackId === 'track-v1')),
-      ...rebuilt,
+      ...previous.filter((item) => !(
+        (item.kind === 'video' && item.trackId === 'track-v1') ||
+        (item.kind === 'audio' && item.trackId === 'track-a1')
+      )),
+      ...rebuiltVideo,
+      ...rebuiltAudio,
     ]);
-    setSelectedItemId(rebuilt[0]?.id ?? null);
+    setSelectedItemId(rebuiltVideo[0]?.id ?? null);
     setPlayheadSec(0);
     setSuggestedCuts((previous) => previous.map((cut) => ({ ...cut, selectedForRemoval: false })));
-    pushToast('Đã áp dụng các đoạn cắt AI', `Đã loại bỏ ${selected.length} đoạn khỏi track video chính. Kiểm tra Timeline trước khi xuất.`, 'info');
+    pushToast('Đã áp dụng các đoạn cắt AI', \`Đã loại bỏ \${selected.length} đoạn khỏi video và âm thanh gốc. Kiểm tra Timeline trước khi xuất.\`, 'info');
   };
 
   const handleToggleCutSelection = (cutId: string) => {
