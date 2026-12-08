@@ -45,7 +45,8 @@
       "debugApplicationIdSuffix": ".debug"
     },
     "resources": [
-      "../python/ai_worker.py"
+      "../python/ai_worker.py",
+      "../python/requirements-ai.txt"
     ]
   }
 }
