@@ -3,17 +3,25 @@ type RequestBody = {
   options?: { pacing?: boolean; captions?: boolean; color?: boolean; audio?: boolean };
   styles?: Array<{ id: string; name: string; description: string }>;
 };
-type Request = { method?: string; body?: RequestBody };
+type Request = { method?: string; headers?: Record<string, string | string[] | undefined>; body?: RequestBody };
 type Response = {
   status: (code: number) => Response;
   json: (value: unknown) => void;
   setHeader: (name: string, value: string) => void;
 };
 
-export const config = { api: { bodyParser: { sizeLimit: '4mb' } } };
+const requestHistory = new Map<string, number[]>();
+export const config = { maxDuration: 60, api: { bodyParser: { sizeLimit: '4mb' } } };
 
 export default async function handler(req: Request, res: Response) {
   res.setHeader('Cache-Control', 'no-store');
+  const forwarded = req.headers?.['x-forwarded-for'];
+  const clientIp = (Array.isArray(forwarded) ? forwarded[0] : forwarded || 'unknown').split(',')[0].trim();
+  const now = Date.now();
+  const recent = (requestHistory.get(clientIp) || []).filter((timestamp) => now - timestamp < 600_000);
+  if (recent.length >= 20) return res.status(429).json({ error: 'Bạn đã gửi quá nhiều yêu cầu AI. Vui lòng đợi 10 phút rồi thử lại.' });
+  recent.push(now);
+  requestHistory.set(clientIp, recent);
   if (req.method !== 'POST') {
     res.setHeader('Allow', 'POST');
     return res.status(405).json({ error: 'Chỉ hỗ trợ POST.' });
