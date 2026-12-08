@@ -1,61 +1,45 @@
-# Datedit
+# Datedit — Web AI Video Editor
 
-Datedit is a Windows-first video-editing desktop application built with React, TypeScript, Tauri 2 and FFmpeg.
+Datedit is a browser-based video editor built with React, TypeScript and Vite. The web application imports video files locally, stores projects in IndexedDB, edits a timeline, analyzes audio with Gemini AI, detects silence in the browser, and renders a WebM export using Canvas + MediaRecorder.
 
-## Requirements
+## Run locally
 
-- Windows 10/11 x64
-- Node.js 22+
-- Rust stable and the Visual Studio C++ Build Tools (MSVC)
-- WebView2 Runtime
-- FFmpeg and FFprobe available in `PATH`
-- Python 3.11 for local WhisperX speech recognition
-
-## Install and run
-
-```powershell
+```bash
 npm ci
 npm run dev
 ```
 
-The Vite web version is useful for UI development. Native Windows file access, FFmpeg rendering, preview proxies and local WhisperX require the Tauri desktop runtime.
+## Deploy to Vercel
 
-Run the Windows desktop application:
+1. Import the GitHub repository into Vercel and select the Vite framework preset.
+2. Keep the build command as `npm run build` and output directory as `dist`.
+3. In **Vercel → Project → Settings → Environment Variables**, add:
+   - Name: `GEMINI_API_KEY`
+   - Value: your Google AI Studio Gemini API key
+   - Environments: Production, Preview and Development as required
+4. Redeploy after saving the environment variable.
 
-```powershell
-npx tauri dev
-```
+The Gemini key is read only by server-side functions under `/api/ai`; it is not embedded in the browser bundle. Never add the key to a `VITE_*` variable or commit it to Git.
 
-Build a Windows installer:
+## Web editing workflow
 
-```powershell
-npm run build
-npx tauri build
-```
+1. Create a project and import a supported browser-playable video (MP4/H.264 is recommended).
+2. The source file is stored locally in IndexedDB in the current browser profile.
+3. Edit the timeline, split and trim clips, adjust audio track controls, and edit captions.
+4. Open **AI Editing** to extract audio in the browser and send short WAV chunks to the server-side Gemini transcription endpoint. The browser also scans audio energy to suggest silence cuts.
+5. Open **Styles** and select a reference video to extract up to six frames. Gemini Vision compares those frames against the built-in presets and recommends a matching preset.
+6. Open **Export** to render the visible timeline to WebM using Canvas, MediaRecorder and Web Audio. The finished file is downloaded by the browser.
 
-## Configure video tools
+## Current web runtime limits
 
-Install FFmpeg and FFprobe, then ensure both executables are available in the Windows `PATH`. In Datedit, open **Settings → FFmpeg, FFprobe & WhisperX** and run **Kiểm tra FFmpeg**.
-
-## Install local AI
-
-1. Install Python 3.11 x64 and enable **Add Python to PATH**.
-2. Open Datedit Desktop and go to **Settings → FFmpeg, FFprobe & WhisperX**.
-3. Click **Cài đặt WhisperX**. Datedit creates a dedicated environment under the application's Windows AppData folder and installs the pinned dependencies from `python/requirements-ai.txt`.
-4. Import a video through the Windows file picker and open **AI Editing**.
-5. Choose the WhisperX model and compute device, then run the analysis.
-
-The local worker transcribes Vietnamese or English speech with word timestamps and uses FFmpeg's `silencedetect` filter to suggest silence cuts. The first analysis downloads the selected speech model. CUDA is attempted in automatic mode and falls back to CPU if unavailable. On GPUs with 4 GB VRAM, start with the `small` model.
-
-## Current editing and export behavior
-
-- The primary video and original-audio tracks can be split, trimmed and repositioned on the timeline.
-- Preview playback maps timeline time to source time, including after cuts.
-- AI-selected cuts can be applied to both the primary video and original-audio tracks.
-- Export renders timeline positions and gaps, respects the original-audio track's mute/volume state, and can burn generated captions into the output.
-- Export currently targets one imported source video per project. Multi-source compositing, independent external audio files, and full reference-style cloning are not yet implemented.
-- WhisperX and FFmpeg features run in the Windows desktop app; the Vercel/web preview does not provide local file access or local AI execution.
+- Web export currently produces **WebM**, not MP4/MOV/MKV. The browser controls which codecs are available.
+- Export runs in real time and the tab must remain open until rendering finishes.
+- The current renderer uses the project's imported source video. Multi-source compositing, independent external audio media and advanced transitions are not yet implemented.
+- AI transcription sends audio chunks to Gemini through the Vercel function. Gemini API usage, quotas and billing are controlled by the Google AI account configured in `GEMINI_API_KEY`.
+- Silence detection is local RMS analysis; filler-word suggestions depend on Gemini word timestamps and must be reviewed before applying.
+- Clone Style analyzes sampled still frames. It cannot measure actual cut timing or audio dynamics from still images; the API explicitly reports that limitation.
+- Projects and source media are stored in the browser's IndexedDB. They are not automatically synchronized between devices or browsers. Export a backup before clearing browser data.
 
 ## Validation
 
-GitHub Actions validates the frontend with `npm ci`, TypeScript and Vite build, checks Python worker syntax, and compiles/tests the Windows Tauri backend.
+GitHub Actions runs TypeScript validation, the Vite production build, Python worker syntax checks and Rust backend checks. Passing CI verifies compilation, not end-to-end behavior on every browser, codec or video file.
