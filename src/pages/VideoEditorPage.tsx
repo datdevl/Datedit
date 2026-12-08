@@ -100,7 +100,7 @@ export function VideoEditorPage({
   const relinkInputRef = useRef<HTMLInputElement | null>(null);
 
   const fps = project.videoSource.fps ?? 30;
-  const canPlayRealVideo = Boolean(videoObjectUrl && project.videoSource.browserPlayable);
+  const canPlayRealVideo = Boolean(videoObjectUrl && (project.videoSource.browserPlayable || project.videoSource.previewPath));
   const primaryVideoItems = timelineItems
     .filter((item) => item.kind === 'video' && item.trackId === 'track-v1')
     .sort((a, b) => a.startSec - b.startSec);
