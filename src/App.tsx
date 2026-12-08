@@ -4,6 +4,7 @@
  */
 
 import { Film, FolderPlus } from 'lucide-react';
+import { convertFileSrc } from '@tauri-apps/api/core';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { InspectorPanel } from './components/InspectorPanel';
 import { ToastContainer } from './components/ToastContainer';
@@ -213,15 +214,19 @@ useEffect(() => {
     setIsPlaying(false);
 
     try {
-      const blob = await projectStorage.getProjectVideoBlob(activeProject.id);
-
-      if (cancelled) return;
-
-      if (blob) {
-        createdUrl = URL.createObjectURL(blob);
-        setActiveVideoObjectUrl(createdUrl);
+      if (activeProject.videoSource.previewPath) {
+        setActiveVideoObjectUrl(convertFileSrc(activeProject.videoSource.previewPath));
       } else {
-        setActiveVideoObjectUrl(null);
+        const blob = await projectStorage.getProjectVideoBlob(activeProject.id);
+
+        if (cancelled) return;
+
+        if (blob) {
+          createdUrl = URL.createObjectURL(blob);
+          setActiveVideoObjectUrl(createdUrl);
+        } else {
+          setActiveVideoObjectUrl(null);
+        }
       }
     } catch {
       if (!cancelled) {
@@ -312,7 +317,7 @@ useEffect(() => {
   // Only run fallback timer when HTML5 <video> element is NOT actively driving timeUpdate
   const useFallbackTimer =
     isPlaying &&
-    !(activeProject?.videoSource.browserPlayable && Boolean(activeVideoObjectUrl));
+    !((activeProject?.videoSource.browserPlayable || activeProject?.videoSource.previewPath) && Boolean(activeVideoObjectUrl));
 
   usePlaybackTimer({
     isPlaying: useFallbackTimer,
@@ -362,10 +367,28 @@ const projectReady = blobResult.ok || hasNativeVideoPath;
       thumbnailDataUrl: input.thumbnailDataUrl,
     };
 
-    await projectStorage.saveProject(newProject);
+    let projectToSave = newProject;
+    let previewWarning: string | null = null;
+    if (input.videoPath && desktopBridge.getCapabilities().tauriConnected) {
+      const preview = await desktopBridge.createPreviewProxy(input.videoPath, projectId);
+      if (preview.ok && preview.data) {
+        projectToSave = {
+          ...newProject,
+          videoSource: {
+            ...newProject.videoSource,
+            previewPath: preview.data.path,
+            browserPlayable: true,
+          },
+        };
+      } else {
+        previewWarning = preview.message;
+      }
+    }
+
+    await projectStorage.saveProject(projectToSave);
     await projectStorage.setActiveProjectId(projectId);
 
-    setProjects((prev) => [newProject, ...prev]);
+    setProjects((prev) => [projectToSave, ...prev]);
     setActiveProjectId(projectId);
     setPlayheadSec(0);
     setIsPlaying(false);
@@ -374,13 +397,13 @@ const projectReady = blobResult.ok || hasNativeVideoPath;
     if (blobResult.ok) {
   pushToast(
     'Đã tạo và lưu dự án',
-    `Dự án "${newProject.name}" đã được lưu video vào IndexedDB.`,
+    `Dự án "${projectToSave.name}" đã được lưu video vào IndexedDB.`,
     'info'
   );
 } else if (hasNativeVideoPath) {
   pushToast(
     'Đã tạo dự án Desktop',
-    `Đã ghi nhận video nguồn: ${input.videoSource.fileName}. Đường dẫn: ${input.videoPath ?? input.videoSource.windowsPath}`,
+    `Đã ghi nhận video nguồn: ${input.videoSource.fileName}. ${projectToSave.videoSource.previewPath ? "Đã tạo preview để phát video trên Timeline." : "Đường dẫn: " + (input.videoPath ?? input.videoSource.windowsPath)}`,
     'info'
   );
 } else {
@@ -389,6 +412,9 @@ const projectReady = blobResult.ok || hasNativeVideoPath;
     blobResult.errorMessage ?? 'Không thể lưu video vào IndexedDB.',
     'warning'
   );
+}
+if (previewWarning) {
+  pushToast('Chưa tạo được preview video', previewWarning, 'warning');
 }
   };
 
