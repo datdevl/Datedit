@@ -14,8 +14,25 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      # The repository currently has no committed npm lockfile.
-      - name: Install dependencies
-        run: npm install --no-audit --no-fund
+          cache: npm
+      - name: Install locked dependencies
+        run: npm ci --no-audit --no-fund
+      - name: TypeScript validation
+        run: npm run lint
       - name: Build frontend
         run: npm run build
+
+  tauri-backend:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: Check Tauri backend
+        run: cargo check --locked --manifest-path src-tauri/Cargo.toml
+      - name: Run Rust tests
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml
