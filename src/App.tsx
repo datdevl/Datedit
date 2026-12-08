@@ -125,11 +125,13 @@ const restoredProjectIdRef = useRef<string | null>(null);
     setIsLoadingProjects(true);
     setProjectsLoadError(null);
     try {
-      const [savedProjects, savedActiveId] = await Promise.all([
+      const [savedProjects, savedActiveId, savedSettings] = await Promise.all([
         projectStorage.listProjects(),
         projectStorage.getActiveProjectId(),
+        projectStorage.getSettings(),
       ]);
       setProjects(savedProjects);
+      if (savedSettings) setSettings(savedSettings);
 
       if (savedActiveId && savedProjects.some((p) => p.id === savedActiveId)) {
         setActiveProjectId(savedActiveId);
@@ -325,6 +327,16 @@ useEffect(() => {
     onTick: setPlayheadSec,
     onStop: handleStopPlayback,
   });
+
+  const handleUpdateSettings = async (next: AppSettings) => {
+    try {
+      await projectStorage.saveSettings(next);
+      setSettings(next);
+      pushToast('Đã lưu cài đặt', 'Tùy chọn Datedit đã được lưu vào IndexedDB.', 'info');
+    } catch (error) {
+      pushToast('Không lưu được cài đặt', error instanceof Error ? error.message : String(error), 'error');
+    }
+  };
 
   const handleOpenProject = async (projectId: string) => {
     setActiveProjectId(projectId);
@@ -983,7 +995,7 @@ if (previewWarning) {
         {activeScreen === 'settings' && (
           <SettingsPage
             settings={settings}
-            onUpdateSettings={setSettings}
+            onUpdateSettings={handleUpdateSettings}
             onNotify={pushToast}
           />
         )}
