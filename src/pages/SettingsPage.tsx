@@ -16,7 +16,7 @@ export function SettingsPage({
   onNotify,
 }: SettingsPageProps) {
   const [draft, setDraft] = useState<AppSettings>(settings);
-  const [tempApiKeyInput, setTempApiKeyInput] = useState('');
+  const [isInstallingWhisperX, setIsInstallingWhisperX] = useState(false);
 
   const handleSaveUiPreferences = () => {
     onUpdateSettings(draft);
@@ -73,15 +73,17 @@ const handleVerifyBinaries = async () => {
 };
 
 
-  const handleSaveApiKey = async () => {
-    if (!tempApiKeyInput.trim()) {
-      onNotify('Thiếu khóa API', 'Vui lòng nhập khóa API trước khi gửi tới backend.', 'error');
-      return;
-    }
-    const res = await desktopBridge.saveApiKeySecurely(draft.aiProvider);
-    setTempApiKeyInput('');
-    if (!res.ok) {
-      onNotify('Lưu API Key bảo mật — Chưa triển khai', res.message, 'warning');
+  const handleInstallWhisperX = async () => {
+    setIsInstallingWhisperX(true);
+    try {
+      const result = await desktopBridge.installWhisperX();
+      onNotify(
+        result.ok ? 'Cài đặt WhisperX hoàn tất' : 'Cài đặt WhisperX thất bại',
+        result.message,
+        result.ok ? 'info' : 'error'
+      );
+    } finally {
+      setIsInstallingWhisperX(false);
     }
   };
 
@@ -106,16 +108,16 @@ const handleVerifyBinaries = async () => {
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-sm font-semibold text-white flex items-center gap-2">
             <KeyRound className="w-4 h-4 text-[#2F81F7]" />
-            <span>AI Provider & Bảo mật API Key</span>
+            <span>AI Provider & chế độ xử lý</span>
           </h2>
-          <span className="text-xs text-[#F97316]">Lưu trữ bảo mật: Chưa triển khai</span>
+          <span className="text-xs text-[#F97316]">WhisperX cục bộ · Không cần API Key</span>
         </div>
 
         <div className="flex items-start gap-2.5 p-3 rounded-md bg-[#0E1014] border border-[#262C38] text-xs text-[#A0A8B8]">
           <ShieldAlert className="w-4 h-4 text-[#F97316] mt-0.5 shrink-0" />
           <p className="leading-relaxed">
-            Datedit không lưu API key trong mã nguồn frontend, LocalStorage hay GitHub. Khi đóng gói Tauri
-            2, khóa sẽ được nạp vào Windows Credential Manager hoặc biến môi trường phía Python backend.
+            AI Editing hiện dùng WhisperX chạy trực tiếp trên máy Windows nên không cần API Key, không gửi video lên cloud.
+            Các lựa chọn Gemini/OpenAI/Claude bên dưới chỉ là cấu hình dành cho tích hợp cloud trong tương lai.
           </p>
         </div>
 
@@ -136,26 +138,8 @@ const handleVerifyBinaries = async () => {
             </select>
           </div>
 
-          <div>
-            <label className="block text-xs text-[#A0A8B8] mb-1.5">
-              API Key (Không lưu trên trình duyệt)
-            </label>
-            <div className="flex gap-2">
-              <input
-                type="password"
-                value={tempApiKeyInput}
-                onChange={(e) => setTempApiKeyInput(e.target.value)}
-                placeholder="Nhập key để kiểm tra luồng Tauri..."
-                className="flex-1 px-3 py-2 text-xs font-mono bg-[#0E1014] border border-[#262C38] rounded-md text-[#EDF0F5] placeholder-[#6C7587]"
-              />
-              <button
-                type="button"
-                onClick={handleSaveApiKey}
-                className="px-3 py-2 text-xs font-medium text-white bg-[#212630] hover:bg-[#2A303D] border border-[#333B4A] rounded-md transition-colors whitespace-nowrap"
-              >
-                Nạp bảo mật
-              </button>
-            </div>
+          <div className="flex items-center rounded-md bg-[#0E1014] border border-[#262C38] px-3 py-3 text-xs text-[#A0A8B8]">
+            WhisperX local không sử dụng API Key. Cài đặt mô hình trong mục “WhisperX cục bộ” bên dưới.
           </div>
         </div>
       </section>
@@ -167,13 +151,23 @@ const handleVerifyBinaries = async () => {
             <Wrench className="w-4 h-4 text-[#F97316]" />
             <span>FFmpeg, FFprobe & WhisperX cục bộ</span>
           </h2>
-          <button
-            type="button"
-            onClick={handleVerifyBinaries}
-            className="px-3 py-1.5 text-xs font-medium text-[#EDF0F5] bg-[#212630] hover:bg-[#2A303D] border border-[#333B4A] rounded-md transition-colors"
-          >
-            Kiểm tra kết nối (Tauri)
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleInstallWhisperX}
+              disabled={isInstallingWhisperX}
+              className="px-3 py-1.5 text-xs font-medium text-white bg-[#2F81F7] hover:bg-[#256EDB] disabled:opacity-60 rounded-md transition-colors"
+            >
+              {isInstallingWhisperX ? 'Đang cài WhisperX...' : 'Cài đặt WhisperX'}
+            </button>
+            <button
+              type="button"
+              onClick={handleVerifyBinaries}
+              className="px-3 py-1.5 text-xs font-medium text-[#EDF0F5] bg-[#212630] hover:bg-[#2A303D] border border-[#333B4A] rounded-md transition-colors"
+            >
+              Kiểm tra FFmpeg
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
