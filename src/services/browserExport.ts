@@ -40,7 +40,7 @@ function drawCaption(
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   const lines: string[] = [];
-  const words = caption.text.split(/\\s+/);
+  const words = caption.text.split(/\s+/);
   let line = '';
   for (const word of words) {
     const candidate = line ? `${line} ${word}` : word;
@@ -185,7 +185,7 @@ export async function exportTimelineInBrowser(options: BrowserExportOptions): Pr
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;
-  anchor.download = `${options.fileName.replace(/\\.(mp4|mov|mkv|webm)$/i, '') || 'datedit-export'}.webm`;
+  anchor.download = `${options.fileName.replace(/\.(mp4|mov|mkv|webm)$/i, '') || 'datedit-export'}.webm`;
   anchor.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
   video.removeAttribute('src');
