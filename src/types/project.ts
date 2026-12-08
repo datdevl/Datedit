@@ -1,4 +1,5 @@
-import type { TimelineItem, TimelineTrack } from './editor';
+import type { TimelineItem, TimelineTrack, CaptionSegment } from './editor';
+import type { SuggestedCutSegment, TranscriptLine } from './ai';
 export type ScreenId =
   | 'dashboard'
   | 'new-project'
@@ -46,6 +47,11 @@ export interface VideoProject {
   status: ProjectStatus;
    thumbnailDataUrl: string | null;
   appliedStyleId?: string;
+  aiState?: {
+    transcript: TranscriptLine[];
+    suggestedCuts: SuggestedCutSegment[];
+    captions: CaptionSegment[];
+  };
 
   // Trạng thái dựng phim được lưu cùng dự án
   editorState?: {
