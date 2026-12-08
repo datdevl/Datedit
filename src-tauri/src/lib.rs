@@ -303,20 +303,21 @@ fn install_whisperx_runtime(app: tauri::AppHandle) -> Result<String, String> {
     let venv_python = venv_dir.join("Scripts").join("python.exe");
 
     if !venv_python.is_file() {
-        let create = Command::new("py")
+        let launcher_result = Command::new("py")
             .args(["-3.11", "-m", "venv"])
             .arg(&venv_dir)
-            .output()
-            .or_else(|_| {
-                Command::new("python")
-                    .args(["-m", "venv"])
-                    .arg(&venv_dir)
-                    .output()
-            })
-            .map_err(|error| format!("Không khởi chạy được Python để tạo môi trường AI: {error}"))?;
+            .output();
+        let create = match launcher_result {
+            Ok(output) if output.status.success() => output,
+            _ => Command::new("python")
+                .args(["-m", "venv"])
+                .arg(&venv_dir)
+                .output()
+                .map_err(|error| format!("Không khởi chạy được Python để tạo môi trường AI: {error}"))?,
+        };
         if !create.status.success() {
             let detail = String::from_utf8_lossy(&create.stderr);
-            return Err(format!("Không tạo được môi trường Python 3.11: {}", detail.trim()));
+            return Err(format!("Không tạo được môi trường Python. Hãy cài Python 3.11 và bật Add Python to PATH. {}", detail.trim()));
         }
     }
 
