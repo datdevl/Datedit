@@ -1002,6 +1002,7 @@ if (previewWarning) {
           (activeProject ? (
             <ExportPage
               project={activeProject}
+              videoObjectUrl={activeVideoObjectUrl}
               captions={captions}
               timelineItems={timelineItems}
               tracks={tracks}
