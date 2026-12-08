@@ -1,10 +1,12 @@
 import { CaptionSegment, CaptionStyleConfig, TimelineItem, TimelineTrack } from '../types/editor';
+import { ExportQuality } from '../types/settings';
 
 export interface BrowserExportOptions {
   videoUrl: string;
   fileName: string;
   resolution: '1280x720' | '1920x1080' | '3840x2160';
   fps: 24 | 30 | 60;
+  quality: ExportQuality;
   timelineItems: TimelineItem[];
   tracks: TimelineTrack[];
   captions: CaptionSegment[];
@@ -125,7 +127,12 @@ export async function exportTimelineInBrowser(options: BrowserExportOptions): Pr
   }
 
   const chunks: BlobPart[] = [];
-  const recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: width >= 3840 ? 18_000_000 : width >= 1920 ? 8_000_000 : 4_000_000 });
+  const bitrateByResolution = width >= 3840
+    ? { draft: 10_000_000, balanced: 16_000_000, high: 25_000_000, master: 40_000_000 }
+    : width >= 1920
+      ? { draft: 4_000_000, balanced: 8_000_000, high: 12_000_000, master: 18_000_000 }
+      : { draft: 2_000_000, balanced: 3_500_000, high: 5_500_000, master: 8_000_000 };
+  const recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: bitrateByResolution[options.quality] });
   const finished = new Promise<Blob>((resolve, reject) => {
     recorder.ondataavailable = (event) => { if (event.data.size) chunks.push(event.data); };
     recorder.onerror = () => reject(new Error('MediaRecorder gặp lỗi trong quá trình render.'));
