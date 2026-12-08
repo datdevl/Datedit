@@ -1,4 +1,4 @@
-import { CaptionSegment, TimelineItem, TimelineTrack } from '../types/editor';
+import { CaptionSegment, CaptionStyleConfig, TimelineItem, TimelineTrack } from '../types/editor';
 
 export interface BrowserExportOptions {
   videoUrl: string;
@@ -8,6 +8,7 @@ export interface BrowserExportOptions {
   timelineItems: TimelineItem[];
   tracks: TimelineTrack[];
   captions: CaptionSegment[];
+  captionStyle: CaptionStyleConfig;
   burnCaptions: boolean;
   onProgress?: (message: string) => void;
 }
@@ -28,19 +29,21 @@ function waitFor(target: EventTarget, event: string): Promise<void> {
 function drawCaption(
   ctx: CanvasRenderingContext2D,
   captions: CaptionSegment[],
+  style: CaptionStyleConfig,
   time: number,
   width: number,
   height: number
 ) {
   const caption = captions.find((item) => time >= item.startSec && time <= item.endSec);
   if (!caption?.text.trim()) return;
-  const fontSize = Math.max(24, Math.round(width * 0.035));
+  const fontSize = Math.max(18, Math.round(style.fontSizePx * (width / 1920)));
+  const displayText = style.uppercase ? caption.text.toLocaleUpperCase() : caption.text;
   ctx.save();
-  ctx.font = `700 ${fontSize}px Arial, sans-serif`;
+  ctx.font = `${style.fontWeight} ${fontSize}px ${style.fontFamily}, sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   const lines: string[] = [];
-  const words = caption.text.split(/\s+/);
+  const words = displayText.split(/\s+/);
   let line = '';
   for (const word of words) {
     const candidate = line ? `${line} ${word}` : word;
@@ -51,13 +54,26 @@ function drawCaption(
   }
   if (line) lines.push(line);
   const lineHeight = fontSize * 1.25;
-  const y = height * 0.84 - ((lines.length - 1) * lineHeight) / 2;
+  const blockHeight = lines.length * lineHeight;
+  const centerY = style.position === 'top' ? height * 0.16 + blockHeight / 2
+    : style.position === 'center' ? height / 2
+    : height * 0.84 - blockHeight / 2;
+  const paddingX = fontSize * 0.55;
+  const paddingY = fontSize * 0.2;
   lines.forEach((text, index) => {
-    ctx.lineWidth = Math.max(3, fontSize * 0.13);
+    const y = centerY - blockHeight / 2 + lineHeight * (index + 0.5);
+    const measured = ctx.measureText(text).width;
+    if (style.backgroundOpacity > 0) {
+      ctx.globalAlpha = Math.max(0, Math.min(1, style.backgroundOpacity));
+      ctx.fillStyle = style.backgroundColor;
+      ctx.fillRect(width / 2 - measured / 2 - paddingX, y - lineHeight / 2 - paddingY, measured + paddingX * 2, lineHeight + paddingY * 2);
+      ctx.globalAlpha = 1;
+    }
+    ctx.lineWidth = Math.max(0, style.strokeWidth);
     ctx.strokeStyle = 'rgba(0,0,0,.9)';
-    ctx.fillStyle = '#ffffff';
-    ctx.strokeText(text, width / 2, y + index * lineHeight, width * 0.9);
-    ctx.fillText(text, width / 2, y + index * lineHeight, width * 0.9);
+    ctx.fillStyle = style.textColor;
+    if (style.strokeWidth > 0) ctx.strokeText(text, width / 2, y, width * 0.9);
+    ctx.fillText(text, width / 2, y, width * 0.9);
   });
   ctx.restore();
 }
@@ -125,7 +141,7 @@ export async function exportTimelineInBrowser(options: BrowserExportOptions): Pr
       const drawHeight = video.videoHeight * scale;
       ctx.drawImage(video, (width - drawWidth) / 2, (height - drawHeight) / 2, drawWidth, drawHeight);
     }
-    if (options.burnCaptions) drawCaption(ctx, options.captions, timelineTime, width, height);
+    if (options.burnCaptions) drawCaption(ctx, options.captions, options.captionStyle, timelineTime, width, height);
   };
 
   const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
