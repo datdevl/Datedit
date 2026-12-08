@@ -101,6 +101,15 @@ export function VideoEditorPage({
 
   const fps = project.videoSource.fps ?? 30;
   const canPlayRealVideo = Boolean(videoObjectUrl && project.videoSource.browserPlayable);
+  const primaryVideoItems = timelineItems
+    .filter((item) => item.kind === 'video' && item.trackId === 'track-v1')
+    .sort((a, b) => a.startSec - b.startSec);
+  const activeTimelineVideo = primaryVideoItems.find(
+    (item) => playheadSec >= item.startSec && playheadSec < item.startSec + item.durationSec
+  );
+  const sourceTimeForPlayhead = activeTimelineVideo
+    ? activeTimelineVideo.sourceInSec + (playheadSec - activeTimelineVideo.startSec)
+    : 0;
 
   const totalDurationSec = Math.max(
     project.videoSource.durationSec ?? 0,
@@ -108,27 +117,52 @@ export function VideoEditorPage({
     10
   );
 
-  // Sync play/pause state with real HTML5 video element
+  // Sync play/pause state with the timeline-mapped source position.
   useEffect(() => {
     const el = videoRef.current;
     if (!el || !canPlayRealVideo) return;
     if (isPlaying) {
-      el.play().catch(() => {
-        onPlayStateChange(false);
-      });
+      el.play().catch(() => onPlayStateChange(false));
     } else {
       el.pause();
     }
   }, [isPlaying, canPlayRealVideo, onPlayStateChange]);
 
-  // Sync explicit seek jumps when difference is > 0.25s
+  // Timeline time and source-file time differ after splits, trims and AI cuts.
   useEffect(() => {
     const el = videoRef.current;
     if (!el || !canPlayRealVideo) return;
-    if (Math.abs(el.currentTime - playheadSec) > 0.25) {
-      el.currentTime = playheadSec;
+    if (!activeTimelineVideo) {
+      if (isPlaying) {
+        const next = primaryVideoItems.find((item) => item.startSec >= playheadSec);
+        if (next) onSeek(next.startSec);
+        else onPlayStateChange(false);
+      }
+      return;
     }
-  }, [playheadSec, canPlayRealVideo]);
+    if (Math.abs(el.currentTime - sourceTimeForPlayhead) > 0.25) {
+      el.currentTime = sourceTimeForPlayhead;
+    }
+  }, [playheadSec, canPlayRealVideo, timelineItems, isPlaying, activeTimelineVideo, sourceTimeForPlayhead, onSeek, onPlayStateChange]);
+
+  const handlePreviewTimeUpdate = (sourceSec: number) => {
+    const item = primaryVideoItems.find(
+      (entry) => playheadSec >= entry.startSec && playheadSec < entry.startSec + entry.durationSec
+    );
+    if (!item) return;
+    const elapsed = sourceSec - item.sourceInSec;
+    if (elapsed >= item.durationSec - 0.04) {
+      const next = primaryVideoItems.find(
+        (entry) => entry.startSec >= item.startSec + item.durationSec - 0.04
+      );
+      if (next) onSeek(next.startSec);
+      else onPlayStateChange(false);
+      return;
+    }
+    if (elapsed >= 0) {
+      onTimeUpdateFromVideo(item.startSec + elapsed);
+    }
+  };
 
   const activeCaption = captions.find(
     (c) => playheadSec >= c.startSec && playheadSec <= c.endSec
@@ -329,7 +363,7 @@ export function VideoEditorPage({
                   ref={videoRef}
                   src={videoObjectUrl}
                   playsInline
-                  onTimeUpdate={(e) => onTimeUpdateFromVideo(e.currentTarget.currentTime)}
+                  onTimeUpdate={(e) => handlePreviewTimeUpdate(e.currentTarget.currentTime)}
                   onEnded={() => onPlayStateChange(false)}
                   className="w-full h-full object-contain bg-black"
                 />
