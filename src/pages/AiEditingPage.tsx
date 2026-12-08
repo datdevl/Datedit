@@ -82,7 +82,7 @@ export function AiEditingPage({
         <div>
           <h1 className="text-xl font-bold text-white">AI Editing · Phân tích & Đề xuất cắt</h1>
           <p className="mt-1 text-sm text-[#A0A8B8]">
-            Nhận diện lời nói, phát hiện khoảng lặng, từ đệm và đề xuất đoạn cắt · Kết quả được phân tích cục bộ bằng WhisperX và FFmpeg trên Datedit Desktop.
+            Nhận diện lời nói, phát hiện khoảng lặng, từ đệm và đề xuất đoạn cắt · Âm thanh được tách trong trình duyệt, Gemini AI tạo transcript; bộ phân tích RMS cục bộ tìm khoảng lặng.
           </p>
         </div>
 
@@ -94,7 +94,7 @@ export function AiEditingPage({
             className="flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#2F81F7] hover:bg-[#256EDB] disabled:opacity-60 rounded-md transition-colors whitespace-nowrap"
           >
             <Sparkles className="w-4 h-4" />
-            <span>{isAnalyzing ? 'Đang nhận diện giọng nói...' : 'Phân tích video bằng WhisperX'}</span>
+            <span>{isAnalyzing ? 'Đang phân tích âm thanh...' : 'Phân tích video bằng Gemini AI'}</span>
           </button>
 
           <button
@@ -111,9 +111,7 @@ export function AiEditingPage({
       <div className="flex items-start gap-3 p-3.5 rounded-lg bg-[#15181F] border border-[#262C38]">
         <AlertCircle className="w-4 h-4 text-[#2F81F7] mt-0.5 shrink-0" />
         <div className="text-xs text-[#A0A8B8] leading-relaxed">
-          <strong className="text-[#EDF0F5]">Phân tích cục bộ.</strong> WhisperX tạo transcript và timestamp từng từ;
-          FFmpeg dò khoảng lặng. Hãy nghe lại các đề xuất trước khi áp dụng vì nhận diện từ đệm có thể sai.
-          Cần cài Python 3.11, WhisperX và FFmpeg trên máy chạy Datedit Desktop.
+          <strong className="text-[#EDF0F5]">Phân tích trên website.</strong> Gemini AI nhận dạng lời nói theo từng đoạn âm thanh; trình duyệt tự phân tích mức âm lượng để tìm khoảng lặng. Hãy nghe lại đề xuất và kiểm tra timestamp trước khi áp dụng. Máy chủ cần cấu hình GEMINI_API_KEY.
         </div>
       </div>
 
@@ -125,7 +123,7 @@ export function AiEditingPage({
             <VolumeX className="w-4 h-4 text-[#2F81F7]" />
           </div>
           <p className="mt-2 text-2xl font-bold font-mono text-white">{stats.silenceCount}</p>
-          <p className="mt-1 text-xs text-[#6C7587]">FFmpeg silencedetect · -42 dB</p>
+          <p className="mt-1 text-xs text-[#6C7587]">Browser RMS · ngưỡng âm lượng thấp</p>
         </div>
 
         <div className="bg-[#15181F] border border-[#262C38] rounded-lg p-4">
@@ -166,7 +164,7 @@ export function AiEditingPage({
         <section className="lg:col-span-6 bg-[#15181F] border border-[#262C38] rounded-lg flex flex-col overflow-hidden">
           <div className="px-4 py-3 bg-[#181C24] border-b border-[#262C38] flex items-center justify-between">
             <div>
-              <h2 className="text-sm font-semibold text-white">Transcript WhisperX</h2>
+              <h2 className="text-sm font-semibold text-white">Transcript Gemini AI</h2>
               <p className="text-xs text-[#6C7587]">
                 Từ đệm được tô màu cam · Nhấn vào câu để nhảy đến vị trí trên Timeline
               </p>
@@ -176,7 +174,7 @@ export function AiEditingPage({
 
           <div className="divide-y divide-[#262C38] overflow-y-auto max-h-[520px]">
             {transcript.length === 0 ? (
-              <p className="p-6 text-xs text-[#6C7587] text-center">Chưa có transcript. Nhấn “Phân tích video bằng WhisperX” để bắt đầu.</p>
+              <p className="p-6 text-xs text-[#6C7587] text-center">Chưa có transcript. Nhấn “Phân tích video bằng Gemini AI” để bắt đầu.</p>
             ) : transcript.map((line) => (
               <div key={line.id} className="p-4 hover:bg-[#1A1E26] transition-colors">
                 <div className="flex items-center justify-between gap-2 mb-2">
