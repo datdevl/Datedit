@@ -45,8 +45,14 @@ export function StylesPage({
 
   const handlePickReferenceTauri = async () => {
     const res = await desktopBridge.pickVideoFile();
-    if (!res.ok) {
-      onNotify('Chọn video tham chiếu — Chưa triển khai', res.message, 'warning');
+    if (res.ok && res.data) {
+      setCloneDraft((previous) => ({
+        ...previous,
+        referenceVideoPath: res.data!.path,
+        referenceFileName: res.data!.name,
+      }));
+    } else if (res.status !== 'cancelled') {
+      onNotify('Không chọn được video tham chiếu', res.message, 'warning');
     }
   };
 
