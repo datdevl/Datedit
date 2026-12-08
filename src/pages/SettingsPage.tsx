@@ -60,7 +60,7 @@ const handleVerifyBinaries = async () => {
       ? 'Kết nối FFmpeg thành công'
       : 'Kiểm tra công cụ video',
     `${res.message}\n\n${details.join('\n')}`,
-    res.ok ? 'success' : 'warning'
+    res.ok ? 'info' : 'warning'
   );
 
   if (ffmpeg.path && ffprobe.path) {
