@@ -1,0 +1,820 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import { Film, FolderPlus } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { InspectorPanel } from './components/InspectorPanel';
+import { ToastContainer } from './components/ToastContainer';
+import { usePlaybackTimer } from './hooks/usePlaybackTimer';
+import { useToast } from './hooks/useToast';
+import { DesktopShell } from './layouts/DesktopShell';
+import { AiEditingPage } from './pages/AiEditingPage';
+import { CaptionsPage } from './pages/CaptionsPage';
+import { DashboardPage } from './pages/DashboardPage';
+import { ExportPage } from './pages/ExportPage';
+import { NewProjectPage } from './pages/NewProjectPage';
+import { SettingsPage } from './pages/SettingsPage';
+import { StylesPage } from './pages/StylesPage';
+import { VideoEditorPage } from './pages/VideoEditorPage';
+import {
+  DEFAULT_APP_SETTINGS,
+  DEFAULT_CAPTION_STYLE,
+  DEFAULT_EXPORT_CONFIG,
+  DEMO_CAPTIONS,
+  DEMO_SUGGESTED_CUTS,
+  DEMO_TRACKS,
+  DEMO_TRANSCRIPT_LINES,
+  VIDEO_STYLES_17,
+} from './services/demoData';
+import { projectStorage } from './services/projectStorage';
+import { CutReason, SuggestedCutSegment } from './types/ai';
+import {
+  CaptionSegment,
+  CaptionStyleConfig,
+  MediaClip,
+  TimelineItem,
+  TimelineTrack,
+} from './types/editor';
+import { NewProjectInput, ScreenId, VideoProject } from './types/project';
+import { AppSettings, ExportConfig } from './types/settings';
+import { probeVideoFile } from './utils/videoProbe';
+
+function buildInitialTimelineForProject(project: VideoProject): {
+  clips: MediaClip[];
+  items: TimelineItem[];
+} {
+  const duration = project.videoSource.durationSec ?? 30;
+  const clipId = `clip-${project.id}`;
+
+  const clip: MediaClip = {
+    id: clipId,
+    name: project.videoSource.fileName,
+    kind: 'video',
+    durationSec: duration,
+    resolution: project.videoSource.resolution ?? project.videoSource.format,
+    fps: project.videoSource.fps ?? undefined,
+    thumbnailUrl: project.thumbnailDataUrl ?? undefined,
+    isDemo: false,
+  };
+
+  const videoItem: TimelineItem = {
+    id: `tl-v1-${project.id}`,
+    clipId,
+    trackId: 'track-v1',
+    kind: 'video',
+    label: project.videoSource.fileName,
+    startSec: 0,
+    durationSec: duration,
+    sourceInSec: 0,
+  };
+
+  const audioItem: TimelineItem = {
+    id: `tl-a1-${project.id}`,
+    clipId,
+    trackId: 'track-a1',
+    kind: 'audio',
+    label: `Âm thanh gốc · ${project.videoSource.fileName}`,
+    startSec: 0,
+    durationSec: duration,
+    sourceInSec: 0,
+    volume: 100,
+    waveformSeed: [42, 68, 55, 74, 30, 62, 80, 48, 66, 72, 35, 60, 75, 50, 64, 70, 44, 58, 69, 40],
+  };
+
+  return {
+    clips: [clip],
+    items: [videoItem, audioItem],
+  };
+}
+
+export default function App() {
+  const [activeScreen, setActiveScreen] = useState<ScreenId>('dashboard');
+
+  // Real Persisted Projects State (IndexedDB)
+  const [projects, setProjects] = useState<VideoProject[]>([]);
+  const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
+  const [isLoadingProjects, setIsLoadingProjects] = useState<boolean>(true);
+  const [projectsLoadError, setProjectsLoadError] = useState<string | null>(null);
+  const [activeVideoObjectUrl, setActiveVideoObjectUrl] = useState<string | null>(null);
+
+  // Timeline & Editor State
+  const [tracks, setTracks] = useState<TimelineTrack[]>(DEMO_TRACKS);
+  const [timelineItems, setTimelineItems] = useState<TimelineItem[]>([]);
+  const [projectClips, setProjectClips] = useState<MediaClip[]>([]);
+  const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
+  const [playheadSec, setPlayheadSec] = useState<number>(0);
+  const [isPlaying, setIsPlaying] = useState<boolean>(false);
+ // Ngăn tự động lưu trước khi Timeline của dự án được khôi phục
+const restoredProjectIdRef = useRef<string | null>(null);
+
+  // AI Editing & Captions State (chưa tích hợp WhisperX/FFmpeg trong milestone này)
+  const [suggestedCuts, setSuggestedCuts] = useState<SuggestedCutSegment[]>(DEMO_SUGGESTED_CUTS);
+  const [captions, setCaptions] = useState<CaptionSegment[]>(DEMO_CAPTIONS);
+  const [captionStyle, setCaptionStyle] = useState<CaptionStyleConfig>(DEFAULT_CAPTION_STYLE);
+
+  // Export & Settings State
+  const [exportConfig, setExportConfig] = useState<ExportConfig>(DEFAULT_EXPORT_CONFIG);
+  const [settings, setSettings] = useState<AppSettings>(DEFAULT_APP_SETTINGS);
+
+  const { toasts, pushToast, dismissToast } = useToast();
+
+  const loadWorkspaceFromDb = useCallback(async () => {
+    setIsLoadingProjects(true);
+    setProjectsLoadError(null);
+    try {
+      const [savedProjects, savedActiveId] = await Promise.all([
+        projectStorage.listProjects(),
+        projectStorage.getActiveProjectId(),
+      ]);
+      setProjects(savedProjects);
+
+      if (savedActiveId && savedProjects.some((p) => p.id === savedActiveId)) {
+        setActiveProjectId(savedActiveId);
+      } else if (savedProjects.length > 0) {
+        setActiveProjectId(savedProjects[0].id);
+      } else {
+        setActiveProjectId(null);
+      }
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Không thể khởi tạo cơ sở dữ liệu IndexedDB.';
+      setProjectsLoadError(msg);
+    } finally {
+      setIsLoadingProjects(false);
+    }
+  }, []);
+
+// Restore timeline & load video whenever active project changes
+useEffect(() => {
+  let cancelled = false;
+  let createdUrl: string | null = null;
+
+  restoredProjectIdRef.current = null;
+
+  if (!activeProject) {
+    setProjectClips([]);
+    setTimelineItems([]);
+    setSelectedItemId(null);
+    setPlayheadSec(0);
+    setActiveVideoObjectUrl(null);
+    setIsPlaying(false);
+    return;
+  }
+
+  const restoreProject = async () => {
+    const { clips, items } = buildInitialTimelineForProject(activeProject);
+    const savedState = activeProject.editorState;
+
+    if (cancelled) return;
+
+    setProjectClips(clips);
+    setTimelineItems(
+      savedState?.timelineItems?.length
+        ? savedState.timelineItems
+        : items
+    );
+
+    setTracks(
+      savedState?.tracks?.length
+        ? savedState.tracks
+        : DEMO_TRACKS
+    );
+
+    const restoredItems = savedState?.timelineItems?.length
+      ? savedState.timelineItems
+      : items;
+
+    const restoredSelection = savedState?.selectedItemId;
+
+    setSelectedItemId(
+      restoredSelection &&
+      restoredItems.some((item) => item.id === restoredSelection)
+        ? restoredSelection
+        : restoredItems[0]?.id ?? null
+    );
+
+    setPlayheadSec(
+      Math.max(0, savedState?.playheadSec ?? 0)
+    );
+
+    setIsPlaying(false);
+
+    try {
+      const blob = await projectStorage.getProjectVideoBlob(activeProject.id);
+
+      if (cancelled) return;
+
+      if (blob) {
+        createdUrl = URL.createObjectURL(blob);
+        setActiveVideoObjectUrl(createdUrl);
+      } else {
+        setActiveVideoObjectUrl(null);
+      }
+    } catch {
+      if (!cancelled) {
+        setActiveVideoObjectUrl(null);
+      }
+    }
+
+    if (!cancelled) {
+      restoredProjectIdRef.current = activeProject.id;
+    }
+  };
+
+  void restoreProject();
+
+  return () => {
+    cancelled = true;
+
+    if (createdUrl) {
+      URL.revokeObjectURL(createdUrl);
+    }
+  };
+}, [activeProject?.id]);
+
+  const activeProject = useMemo(
+    () => (activeProjectId ? projects.find((p) => p.id === activeProjectId) ?? null : null),
+    [projects, activeProjectId]
+  );
+
+  // Sync timeline & load real video Blob Object URL whenever activeProject changes
+  useEffect(() => {
+    let revoked = false;
+    let createdUrl: string | null = null;
+
+    if (!activeProject) {
+      setProjectClips([]);
+      setTimelineItems([]);
+      setSelectedItemId(null);
+      setActiveVideoObjectUrl(null);
+      return;
+    }
+
+    const { clips, items } = buildInitialTimelineForProject(activeProject);
+    setProjectClips(clips);
+    setTimelineItems(items);
+    setSelectedItemId(items[0]?.id ?? null);
+    setPlayheadSec(0);
+    setIsPlaying(false);
+
+    projectStorage
+      .getProjectVideoBlob(activeProject.id)
+      .then((blob) => {
+        if (revoked) return;
+        if (blob) {
+          createdUrl = URL.createObjectURL(blob);
+          setActiveVideoObjectUrl(createdUrl);
+        } else {
+          setActiveVideoObjectUrl(null);
+        }
+      })
+      .catch(() => {
+        if (!revoked) setActiveVideoObjectUrl(null);
+      });
+
+    return () => {
+      revoked = true;
+      if (createdUrl) {
+        URL.revokeObjectURL(createdUrl);
+      }
+    };
+  }, [activeProject?.id]);
+// Automatically save editor state when timeline changes
+useEffect(() => {
+  if (!activeProject) return;
+
+  // Chỉ lưu sau khi dự án đã khôi phục xong
+  if (restoredProjectIdRef.current !== activeProject.id) return;
+
+  const timeoutId = window.setTimeout(async () => {
+    try {
+      const updatedProject: VideoProject = {
+        ...activeProject,
+        updatedAt: new Date().toISOString(),
+        editorState: {
+          timelineItems,
+          tracks,
+          selectedItemId,
+          playheadSec,
+        },
+      };
+
+      await projectStorage.saveProject(updatedProject);
+
+      setProjects((previous) =>
+        previous.map((project) =>
+          project.id === updatedProject.id
+            ? updatedProject
+            : project
+        )
+      );
+    } catch (error) {
+      console.error('Không thể tự động lưu Timeline:', error);
+    }
+  }, 700);
+
+  return () => window.clearTimeout(timeoutId);
+}, [
+  activeProject?.id,
+  timelineItems,
+  tracks,
+  selectedItemId,
+  playheadSec,
+]);
+
+  const totalDurationSec = useMemo(() => {
+    if (!activeProject) return 0;
+    return Math.max(
+      activeProject.videoSource.durationSec ?? 0,
+      ...timelineItems.map((item) => item.startSec + item.durationSec),
+      10
+    );
+  }, [activeProject, timelineItems]);
+
+  const handleStopPlayback = useCallback(() => {
+    setIsPlaying(false);
+  }, []);
+
+  // Only run fallback timer when HTML5 <video> element is NOT actively driving timeUpdate
+  const useFallbackTimer =
+    isPlaying &&
+    !(activeProject?.videoSource.browserPlayable && Boolean(activeVideoObjectUrl));
+
+  usePlaybackTimer({
+    isPlaying: useFallbackTimer,
+    durationSec: totalDurationSec,
+    onTick: setPlayheadSec,
+    onStop: handleStopPlayback,
+  });
+
+  const handleOpenProject = async (projectId: string) => {
+    setActiveProjectId(projectId);
+    setPlayheadSec(0);
+    setIsPlaying(false);
+    await projectStorage.setActiveProjectId(projectId);
+    setActiveScreen('editor');
+  };
+
+  const handleCreateProject = async (input: NewProjectInput) => {
+    const nowIso = new Date().toISOString();
+    const projectId =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? `proj-${crypto.randomUUID()}`
+        : `proj-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+
+    const blobResult = input.rawFile
+  ? await projectStorage.saveProjectVideoBlob(projectId, input.rawFile)
+  : {
+      ok: false,
+      errorMessage: 'Video được quản lý bằng đường dẫn Windows.',
+    };
+
+const hasNativeVideoPath = Boolean(input.videoPath || input.videoSource.windowsPath);
+const projectReady = blobResult.ok || hasNativeVideoPath;
+
+    const newProject: VideoProject = {
+      id: projectId,
+      name: input.name,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      videoSource: {
+        ...input.videoSource,
+        storedInIndexedDb: blobResult.ok,
+      },
+      platform: input.platform,
+      aspectRatio: input.aspectRatio,
+      saveDirectory: input.saveDirectory,
+      status: projectReady ? 'ready' : 'needs-source',
+      thumbnailDataUrl: input.thumbnailDataUrl,
+    };
+
+    await projectStorage.saveProject(newProject);
+    await projectStorage.setActiveProjectId(projectId);
+
+    setProjects((prev) => [newProject, ...prev]);
+    setActiveProjectId(projectId);
+    setPlayheadSec(0);
+    setIsPlaying(false);
+    setActiveScreen('editor');
+
+    if (blobResult.ok) {
+  pushToast(
+    'Đã tạo và lưu dự án',
+    `Dự án "${newProject.name}" đã được lưu video vào IndexedDB.`,
+    'info'
+  );
+} else if (hasNativeVideoPath) {
+  pushToast(
+    'Đã tạo dự án Desktop',
+    `Đã ghi nhận video nguồn: ${input.videoSource.fileName}. Đường dẫn: ${input.videoPath ?? input.videoSource.windowsPath}`,
+    'info'
+  );
+} else {
+  pushToast(
+    'Đã lưu metadata dự án (Chưa lưu được video)',
+    blobResult.errorMessage ?? 'Không thể lưu video vào IndexedDB.',
+    'warning'
+  );
+}
+  };
+
+  const handleRenameProject = async (projectId: string, newName: string) => {
+    try {
+      const updated = await projectStorage.renameProject(projectId, newName);
+      setProjects((prev) => prev.map((p) => (p.id === projectId ? updated : p)));
+      pushToast('Đã đổi tên dự án', `Tên mới: "${updated.name}".`, 'info');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Không thể đổi tên dự án.';
+      pushToast('Đổi tên thất bại', msg, 'error');
+      throw err;
+    }
+  };
+
+  const handleDeleteProject = async (projectId: string) => {
+    try {
+      const deleted = projects.find((p) => p.id === projectId);
+      await projectStorage.deleteProject(projectId);
+      setProjects((prev) => {
+        const remaining = prev.filter((p) => p.id !== projectId);
+        if (activeProjectId === projectId) {
+          const nextId = remaining[0]?.id ?? null;
+          setActiveProjectId(nextId);
+          void projectStorage.setActiveProjectId(nextId);
+        }
+        return remaining;
+      });
+      pushToast(
+        'Đã xóa dự án',
+        deleted ? `Đã xóa "${deleted.name}" khỏi IndexedDB.` : 'Đã xóa dự án.',
+        'info'
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Không thể xóa dự án.';
+      pushToast('Xóa dự án thất bại', msg, 'error');
+      throw err;
+    }
+  };
+
+  const handleRelinkVideoFile = async (file: File) => {
+    if (!activeProject) return;
+    try {
+      const probed = await probeVideoFile(file);
+      const blobResult = await projectStorage.saveProjectVideoBlob(activeProject.id, file);
+      const updated: VideoProject = {
+        ...activeProject,
+        updatedAt: new Date().toISOString(),
+        videoSource: {
+          ...probed.metadata,
+          storedInIndexedDb: blobResult.ok,
+        },
+        status: blobResult.ok ? 'ready' : 'needs-source',
+        thumbnailDataUrl: probed.thumbnailDataUrl ?? activeProject.thumbnailDataUrl,
+      };
+      await projectStorage.saveProject(updated);
+      setProjects((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+      setActiveVideoObjectUrl((prev) => {
+        if (prev) URL.revokeObjectURL(prev);
+        return probed.previewObjectUrl;
+      });
+      pushToast(
+        'Đã gắn lại tệp video',
+        `Đã cập nhật video nguồn "${file.name}" cho dự án.`,
+        blobResult.ok ? 'info' : 'warning'
+      );
+    } catch {
+      pushToast('Gắn lại video thất bại', 'Không thể đọc tệp video đã chọn.', 'error');
+    }
+  };
+
+  const handleSplitAtPlayhead = () => {
+    const target = timelineItems.find(
+      (item) =>
+        (selectedItemId ? item.id === selectedItemId : true) &&
+        playheadSec > item.startSec + 0.5 &&
+        playheadSec < item.startSec + item.durationSec - 0.5
+    );
+
+    const fallbackTarget =
+      target ??
+      timelineItems.find(
+        (item) =>
+          playheadSec > item.startSec + 0.5 && playheadSec < item.startSec + item.durationSec - 0.5
+      );
+
+    if (!fallbackTarget) {
+      pushToast(
+        'Không thể tách clip tại vị trí hiện tại',
+        'Di chuyển Playhead vào giữa một clip (cách hai đầu ít nhất 0.5 giây) để tách trên Timeline.',
+        'warning'
+      );
+      return;
+    }
+
+    const leftDuration = Number((playheadSec - fallbackTarget.startSec).toFixed(2));
+    const rightDuration = Number((fallbackTarget.durationSec - leftDuration).toFixed(2));
+
+    const leftItem: TimelineItem = {
+      ...fallbackTarget,
+      durationSec: leftDuration,
+    };
+    const rightItem: TimelineItem = {
+      ...fallbackTarget,
+      id: `${fallbackTarget.id}-split-${Date.now()}`,
+      label: `${fallbackTarget.label} (Phần 2)`,
+      startSec: Number(playheadSec.toFixed(2)),
+      durationSec: rightDuration,
+      sourceInSec: fallbackTarget.sourceInSec + leftDuration,
+    };
+
+    setTimelineItems((prev) =>
+      prev.flatMap((item) => (item.id === fallbackTarget.id ? [leftItem, rightItem] : [item]))
+    );
+    setSelectedItemId(rightItem.id);
+    pushToast(
+      'Đã tách clip trên Timeline',
+      `Tách "${fallbackTarget.label}" tại mốc ${playheadSec.toFixed(1)}s.`,
+      'info'
+    );
+  };
+
+  const handleToggleTrackMute = (trackId: string) => {
+    setTracks((prev) => prev.map((t) => (t.id === trackId ? { ...t, muted: !t.muted } : t)));
+  };
+
+  const handleToggleTrackLock = (trackId: string) => {
+    setTracks((prev) => prev.map((t) => (t.id === trackId ? { ...t, locked: !t.locked } : t)));
+  };
+
+  const handleToggleTrackVisible = (trackId: string) => {
+    setTracks((prev) => prev.map((t) => (t.id === trackId ? { ...t, visible: !t.visible } : t)));
+  };
+
+  const handleUpdateItemVolume = (itemId: string, volume: number) => {
+    setTimelineItems((prev) =>
+      prev.map((item) => (item.id === itemId ? { ...item, volume } : item))
+    );
+  };
+
+  const handleToggleCutSelection = (cutId: string) => {
+    setSuggestedCuts((prev) =>
+      prev.map((cut) =>
+        cut.id === cutId ? { ...cut, selectedForRemoval: !cut.selectedForRemoval } : cut
+      )
+    );
+  };
+
+  const handleSelectAllByReason = (reason: CutReason | 'all', selected: boolean) => {
+    setSuggestedCuts((prev) =>
+      prev.map((cut) =>
+        reason === 'all' || cut.reason === reason
+          ? { ...cut, selectedForRemoval: selected }
+          : cut
+      )
+    );
+  };
+
+  const handleJumpToEditorTime = (sec: number) => {
+    setPlayheadSec(sec);
+    setIsPlaying(false);
+    setActiveScreen('editor');
+  };
+
+  const handleUpdateCaption = (id: string, patch: Partial<CaptionSegment>) => {
+    setCaptions((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c)));
+  };
+
+  const handleAddCaption = () => {
+    const lastEnd = captions.length > 0 ? captions[captions.length - 1].endSec : 0;
+    const newCap: CaptionSegment = {
+      id: `cap-${Date.now()}`,
+      startSec: Number((lastEnd + 0.3).toFixed(1)),
+      endSec: Number((lastEnd + 3.0).toFixed(1)),
+      text: 'Nội dung phụ đề mới...',
+      isDemo: false,
+    };
+    setCaptions((prev) => [...prev, newCap]);
+  };
+
+  const handleDeleteCaption = (id: string) => {
+    setCaptions((prev) => prev.filter((c) => c.id !== id));
+  };
+
+  const handleApplyStyle = async (styleId: string) => {
+    if (!activeProject) {
+      pushToast(
+        'Chưa có dự án đang mở',
+        'Vui lòng tạo hoặc mở một dự án trước khi áp dụng phong cách dựng video.',
+        'warning'
+      );
+      return;
+    }
+
+    const updated: VideoProject = {
+      ...activeProject,
+      appliedStyleId: styleId,
+      updatedAt: new Date().toISOString(),
+    };
+    try {
+      await projectStorage.saveProject(updated);
+      setProjects((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+      const style = VIDEO_STYLES_17.find((s) => s.id === styleId);
+      if (style) {
+        pushToast(
+          `Đã áp dụng phong cách: ${style.name}`,
+          `Đã lưu phong cách (${style.platform} · ${style.cutInterval}) vào dự án "${updated.name}".`,
+          'info'
+        );
+      }
+    } catch {
+      pushToast('Lưu phong cách thất bại', 'Không thể cập nhật dự án vào IndexedDB.', 'error');
+    }
+  };
+
+  const selectedItem = useMemo(
+    () => timelineItems.find((i) => i.id === selectedItemId) ?? null,
+    [timelineItems, selectedItemId]
+  );
+
+  const activeStyle = useMemo(
+    () =>
+      activeProject?.appliedStyleId
+        ? VIDEO_STYLES_17.find((s) => s.id === activeProject.appliedStyleId)
+        : undefined,
+    [activeProject?.appliedStyleId]
+  );
+
+  const inspectorSupportsScreen =
+    activeScreen === 'editor' || activeScreen === 'ai-editing' || activeScreen === 'captions';
+
+  const renderNoProjectState = (title: string) => (
+    <div className="max-w-xl mx-auto mt-12 bg-[#15181F] border border-[#262C38] rounded-lg p-8 text-center space-y-3">
+      <Film className="w-8 h-8 text-[#6C7587] mx-auto" />
+      <h2 className="text-base font-semibold text-white">{title}</h2>
+      <p className="text-xs text-[#A0A8B8] leading-relaxed">
+        Hiện chưa có dự án nào được chọn. Hãy tạo dự án mới hoặc mở một dự án đã lưu từ Dashboard.
+      </p>
+      <div className="pt-2 flex items-center justify-center gap-2.5">
+        <button
+          type="button"
+          onClick={() => setActiveScreen('dashboard')}
+          className="px-4 py-2 text-xs font-medium text-[#EDF0F5] bg-[#212630] hover:bg-[#2A303D] border border-[#333B4A] rounded-md transition-colors"
+        >
+          Về Dashboard
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveScreen('new-project')}
+          className="flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#2F81F7] hover:bg-[#256EDB] rounded-md transition-colors"
+        >
+          <FolderPlus className="w-3.5 h-3.5" />
+          <span>Tạo dự án mới</span>
+        </button>
+      </div>
+    </div>
+  );
+
+  return (
+    <>
+      <DesktopShell
+        activeScreen={activeScreen}
+        onNavigate={(screen) => {
+          setIsPlaying(false);
+          setActiveScreen(screen);
+        }}
+        activeProject={activeProject}
+        playheadSec={playheadSec}
+        showInspector={inspectorSupportsScreen && showInspector}
+        onToggleInspector={
+          inspectorSupportsScreen ? () => setShowInspector((v) => !v) : undefined
+        }
+        inspectorContent={
+          <InspectorPanel
+            project={activeProject}
+            selectedItem={selectedItem}
+            activeStyle={activeStyle}
+            suggestedCuts={suggestedCuts}
+            onUpdateItemVolume={handleUpdateItemVolume}
+          />
+        }
+      >
+        {activeScreen === 'dashboard' && (
+          <DashboardPage
+            projects={projects}
+            activeProjectId={activeProjectId}
+            isLoading={isLoadingProjects}
+            loadError={projectsLoadError}
+            onRetryLoad={() => void loadWorkspaceFromDb()}
+            onOpenProject={(id) => void handleOpenProject(id)}
+            onRenameProject={handleRenameProject}
+            onDeleteProject={handleDeleteProject}
+            onCreateNew={() => setActiveScreen('new-project')}
+            onNotify={pushToast}
+          />
+        )}
+
+        {activeScreen === 'new-project' && (
+          <NewProjectPage
+            onCreateProject={handleCreateProject}
+            onCancel={() => setActiveScreen('dashboard')}
+            onNotify={pushToast}
+          />
+        )}
+
+        {activeScreen === 'editor' &&
+          (activeProject ? (
+            <VideoEditorPage
+              project={activeProject}
+              videoObjectUrl={activeVideoObjectUrl}
+              clips={projectClips}
+              tracks={tracks}
+              timelineItems={timelineItems}
+              suggestedCuts={suggestedCuts}
+              captions={captions}
+              captionStyle={captionStyle}
+              playheadSec={playheadSec}
+              isPlaying={isPlaying}
+              selectedItemId={selectedItemId}
+              onTogglePlay={() => setIsPlaying((p) => !p)}
+              onPlayStateChange={setIsPlaying}
+              onSeek={(sec) => setPlayheadSec(sec)}
+              onTimeUpdateFromVideo={(sec) => setPlayheadSec(sec)}
+              onSelectItem={setSelectedItemId}
+              onToggleTrackMute={handleToggleTrackMute}
+              onToggleTrackLock={handleToggleTrackLock}
+              onToggleTrackVisible={handleToggleTrackVisible}
+              onSplitAtPlayhead={handleSplitAtPlayhead}
+              onRelinkVideoFile={handleRelinkVideoFile}
+              onNavigate={setActiveScreen}
+              onNotify={pushToast}
+            />
+          ) : (
+            renderNoProjectState('Chưa có dự án để mở Video Editor')
+          ))}
+
+        {activeScreen === 'ai-editing' &&
+          (activeProject ? (
+            <AiEditingPage
+              project={activeProject}
+              transcript={DEMO_TRANSCRIPT_LINES}
+              suggestedCuts={suggestedCuts}
+              onToggleCutSelection={handleToggleCutSelection}
+              onSelectAllByReason={handleSelectAllByReason}
+              onJumpToEditorTime={handleJumpToEditorTime}
+              onNotify={pushToast}
+            />
+          ) : (
+            renderNoProjectState('Chưa có dự án cho AI Editing')
+          ))}
+
+        {activeScreen === 'captions' &&
+          (activeProject ? (
+            <CaptionsPage
+              project={activeProject}
+              captions={captions}
+              captionStyle={captionStyle}
+              onUpdateCaption={handleUpdateCaption}
+              onAddCaption={handleAddCaption}
+              onDeleteCaption={handleDeleteCaption}
+              onUpdateStyle={(patch) => setCaptionStyle((prev) => ({ ...prev, ...patch }))}
+              onNotify={pushToast}
+            />
+          ) : (
+            renderNoProjectState('Chưa có dự án cho Phụ đề')
+          ))}
+
+        {activeScreen === 'styles' && (
+          <StylesPage
+            styles={VIDEO_STYLES_17}
+            activeStyleId={activeProject?.appliedStyleId}
+            onApplyStyle={(styleId) => void handleApplyStyle(styleId)}
+            onNotify={pushToast}
+          />
+        )}
+
+        {activeScreen === 'export' &&
+          (activeProject ? (
+            <ExportPage
+              project={activeProject}
+              exportConfig={exportConfig}
+              onUpdateConfig={(patch) => setExportConfig((prev) => ({ ...prev, ...patch }))}
+              onNotify={pushToast}
+            />
+          ) : (
+            renderNoProjectState('Chưa có dự án để Xuất video')
+          ))}
+
+        {activeScreen === 'settings' && (
+          <SettingsPage
+            settings={settings}
+            onUpdateSettings={setSettings}
+            onNotify={pushToast}
+          />
+        )}
+      </DesktopShell>
+
+      <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+    </>
+  );
+}

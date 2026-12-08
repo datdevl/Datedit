@@ -1,0 +1,111 @@
+
+use serde::Serialize;
+use std::process::Command;
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BinaryInfo {
+    available: bool,
+    path: Option<String>,
+    version: Option<String>,
+    error: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MediaToolsStatus {
+    ffmpeg: BinaryInfo,
+    ffprobe: BinaryInfo,
+}
+
+fn inspect_binary(executable: &str, version_arg: &str) -> BinaryInfo {
+    let lookup = Command::new("where.exe")
+        .arg(executable)
+        .output();
+
+    let lookup = match lookup {
+        Ok(output) if output.status.success() => output,
+        Ok(_) => {
+            return BinaryInfo {
+                available: false,
+                path: None,
+                version: None,
+                error: Some(format!("Không tìm thấy {executable} trong PATH")),
+            };
+        }
+        Err(error) => {
+            return BinaryInfo {
+                available: false,
+                path: None,
+                version: None,
+                error: Some(error.to_string()),
+            };
+        }
+    };
+
+    let paths = String::from_utf8_lossy(&lookup.stdout);
+    let path = match paths.lines().next() {
+        Some(value) => value.trim().to_string(),
+        None => {
+            return BinaryInfo {
+                available: false,
+                path: None,
+                version: None,
+                error: Some("Không đọc được đường dẫn executable".into()),
+            };
+        }
+    };
+
+    let version_output = Command::new(&path)
+        .arg(version_arg)
+        .output();
+
+    match version_output {
+        Ok(output) if output.status.success() => {
+            let text = String::from_utf8_lossy(&output.stdout);
+            let version = text.lines().next().unwrap_or("").trim().to_string();
+
+            BinaryInfo {
+                available: true,
+                path: Some(path),
+                version: Some(version),
+                error: None,
+            }
+        }
+        Ok(output) => BinaryInfo {
+            available: false,
+            path: Some(path),
+            version: None,
+            error: Some(format!("Executable trả về mã lỗi: {}", output.status)),
+        },
+        Err(error) => BinaryInfo {
+            available: false,
+            path: Some(path),
+            version: None,
+            error: Some(error.to_string()),
+        },
+    }
+}
+
+#[tauri::command]
+fn verify_media_tools() -> MediaToolsStatus {
+    MediaToolsStatus {
+        ffmpeg: inspect_binary("ffmpeg.exe", "-version"),
+        ffprobe: inspect_binary("ffprobe.exe", "-version"),
+    }
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(
+            tauri_plugin_log::Builder::default()
+                .level(log::LevelFilter::Info)
+                .build(),
+        )
+        .invoke_handler(tauri::generate_handler![
+            verify_media_tools
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while building tauri application");
+}

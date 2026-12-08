@@ -1,0 +1,6 @@
+{
+  "name": "Datedit — Windows AI Video Editor",
+  "description": "Phần mềm dựng video AI dành cho Windows 10/11 x64 bởi Đạt Lê IT.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,113 @@
+/**
+ * Tauri 2 + Python 3.11 Local Backend Bridge Contract
+ * -----------------------------------------------------------------------------
+ * Lớp trừu tượng giao tiếp giữa React UI và tiến trình Windows Desktop (Tauri/Rust
+ * + Python sidecar chạy FFmpeg, FFprobe, WhisperX và AI provider).
+ *
+ * Hiện tại ứng dụng đang chạy ở chế độ Frontend UI Preview trên trình duyệt,
+ * chưa gắn runtime Tauri 2 hoặc sidecar Python thực tế. Mọi thao tác hệ thống
+ * đều trả về trạng thái trung thực `NOT_IMPLEMENTED`.
+ */
+
+export interface BridgeResponse<T = undefined> {
+  ok: boolean;
+  status: 'implemented' | 'not_implemented' | 'error';
+  message: string;
+  data?: T;
+}
+
+export interface SystemCapabilities {
+  runtime: 'browser-preview' | 'tauri-windows-x64';
+  tauriConnected: boolean;
+  pythonSidecarConnected: boolean;
+  ffmpegAvailable: boolean;
+  whisperxAvailable: boolean;
+}
+
+export const desktopBridge = {
+  getCapabilities(): SystemCapabilities {
+    const isTauri =
+      typeof window !== 'undefined' &&
+      Boolean((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__);
+
+    return {
+      runtime: isTauri ? 'tauri-windows-x64' : 'browser-preview',
+      tauriConnected: isTauri,
+      pythonSidecarConnected: false,
+      ffmpegAvailable: false,
+      whisperxAvailable: false,
+    };
+  },
+
+  async pickVideoFile(): Promise<BridgeResponse<{ path: string; name: string }>> {
+    return {
+      ok: false,
+      status: 'not_implemented',
+      message:
+        'Chưa triển khai: Chọn file video từ ổ đĩa Windows yêu cầu hộp thoại Tauri 2 Dialog API.',
+    };
+  },
+
+  async pickDirectory(_purpose: string): Promise<BridgeResponse<{ path: string }>> {
+    return {
+      ok: false,
+      status: 'not_implemented',
+      message:
+        'Chưa triển khai: Chọn thư mục Windows yêu cầu quyền truy cập hệ thống tệp qua Tauri 2.',
+    };
+  },
+
+  async openProjectFile(): Promise<BridgeResponse<{ projectId: string }>> {
+    return {
+      ok: false,
+      status: 'not_implemented',
+      message:
+        'Chưa triển khai: Mở tệp dự án .datedit từ ổ đĩa Windows cần Tauri 2 FileSystem API.',
+    };
+  },
+
+  async runAiAnalysis(_projectId: string): Promise<BridgeResponse> {
+    return {
+      ok: false,
+      status: 'not_implemented',
+      message:
+        'Chưa triển khai: Phân tích lời nói WhisperX, tách khoảng lặng FFmpeg và phát hiện từ đệm cần Python 3.11 backend cục bộ.',
+    };
+  },
+
+  async cloneStyleFromReference(_referencePath: string): Promise<BridgeResponse> {
+    return {
+      ok: false,
+      status: 'not_implemented',
+      message:
+        'Chưa triển khai: Phân tích nhịp cắt, bảng màu và kiểu phụ đề từ video tham chiếu cần Python + FFprobe + AI provider backend.',
+    };
+  },
+
+  async startFfmpegExport(_projectId: string): Promise<BridgeResponse> {
+    return {
+      ok: false,
+      status: 'not_implemented',
+      message:
+        'Chưa triển khai: Xuất video bằng FFmpeg (H.264 / NVENC) chưa khả dụng vì chưa kết nối tiến trình Python + FFmpeg trên Windows.',
+    };
+  },
+
+  async verifyBinaryPaths(): Promise<BridgeResponse> {
+    return {
+      ok: false,
+      status: 'not_implemented',
+      message:
+        'Chưa triển khai: Kiểm tra tệp thực thi ffmpeg.exe, ffprobe.exe và môi trường WhisperX cần Tauri Rust Command.',
+    };
+  },
+
+  async saveApiKeySecurely(_provider: string): Promise<BridgeResponse> {
+    return {
+      ok: false,
+      status: 'not_implemented',
+      message:
+        'Chưa triển khai: Lưu API key vào Windows Credential Manager cần Tauri backend. Không lưu khóa thật trên giao diện web.',
+    };
+  },
+};

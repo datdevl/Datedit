@@ -1,0 +1,234 @@
+
+import { invoke } from '@tauri-apps/api/core';
+import { open } from '@tauri-apps/plugin-dialog';
+import { VideoSourceMetadata } from '../types/project';
+
+export interface BridgeResponse<T = undefined> {
+  ok: boolean;
+  status: 'implemented' | 'not_implemented' | 'error' | 'cancelled';
+  message: string;
+  data?: T;
+}
+
+export interface SystemCapabilities {
+  runtime: 'browser-preview' | 'tauri-windows-x64';
+  tauriConnected: boolean;
+  pythonSidecarConnected: boolean;
+  ffmpegAvailable: boolean;
+  whisperxAvailable: boolean;
+}
+
+export interface BinaryCheck {
+  available: boolean;
+  path: string | null;
+  version: string | null;
+}
+
+export interface FfmpegDiagnostics {
+  ffmpeg: BinaryCheck;
+  ffprobe: BinaryCheck;
+  nvencEncoderListed: boolean;
+  nvencMessage: string;
+}
+
+function isTauriRuntime(): boolean {
+  return typeof window !== 'undefined' &&
+    Boolean((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__);
+}
+
+export const desktopBridge = {
+  getCapabilities(): SystemCapabilities {
+    const isTauri = isTauriRuntime();
+
+    return {
+      runtime: isTauri ? 'tauri-windows-x64' : 'browser-preview',
+      tauriConnected: isTauri,
+      pythonSidecarConnected: false,
+      ffmpegAvailable: false,
+      whisperxAvailable: false,
+    };
+  },
+
+  async pickVideoFile(): Promise<BridgeResponse<{ path: string; name: string }>> {
+    if (!isTauriRuntime()) {
+      return {
+        ok: false,
+        status: 'not_implemented',
+        message: 'Chọn video bằng hộp thoại Windows chỉ khả dụng trong Datedit Desktop.',
+      };
+    }
+
+    try {
+      const selected = await open({
+        multiple: false,
+        directory: false,
+        title: 'Chọn video nguồn cho Datedit',
+        filters: [
+          {
+            name: 'Video',
+            extensions: ['mp4', 'mov', 'mkv', 'avi', 'webm'],
+          },
+        ],
+      });
+
+      if (!selected || Array.isArray(selected)) {
+        return {
+          ok: false,
+          status: 'cancelled',
+          message: 'Bạn đã hủy chọn video.',
+        };
+      }
+
+      const name = selected.split(/[\\/]/).pop() || 'video';
+
+      return {
+        ok: true,
+        status: 'implemented',
+        message: 'Đã chọn video.',
+        data: { path: selected, name },
+      };
+    } catch (error) {
+      return {
+        ok: false,
+        status: 'error',
+        message: `Không thể mở hộp thoại chọn video: ${String(error)}`,
+      };
+    }
+  },
+
+  async pickDirectory(purpose = 'Chọn thư mục'): Promise<BridgeResponse<{ path: string }>> {
+    if (!isTauriRuntime()) {
+      return {
+        ok: false,
+        status: 'not_implemented',
+        message: 'Chọn thư mục Windows chỉ khả dụng trong Datedit Desktop.',
+      };
+    }
+
+    try {
+      const selected = await open({
+        directory: true,
+        multiple: false,
+        title: purpose,
+      });
+
+      if (!selected || Array.isArray(selected)) {
+        return {
+          ok: false,
+          status: 'cancelled',
+          message: 'Bạn đã hủy chọn thư mục.',
+        };
+      }
+
+      return {
+        ok: true,
+        status: 'implemented',
+        message: 'Đã chọn thư mục.',
+        data: { path: selected },
+      };
+    } catch (error) {
+      return {
+        ok: false,
+        status: 'error',
+        message: `Không thể chọn thư mục: ${String(error)}`,
+      };
+    }
+  },
+
+  async probeVideoPath(path: string): Promise<BridgeResponse<VideoSourceMetadata>> {
+    if (!isTauriRuntime()) {
+      return {
+        ok: false,
+        status: 'not_implemented',
+        message: 'FFprobe theo đường dẫn Windows chỉ khả dụng trong Datedit Desktop.',
+      };
+    }
+
+    try {
+      const data = await invoke<VideoSourceMetadata>('probe_video_path', { path });
+
+      return {
+        ok: true,
+        status: 'implemented',
+        message: 'Đã đọc metadata video bằng FFprobe.',
+        data,
+      };
+    } catch (error) {
+      return {
+        ok: false,
+        status: 'error',
+        message: `FFprobe không thể đọc video: ${String(error)}`,
+      };
+    }
+  },
+
+  async openProjectFile(): Promise<BridgeResponse<{ projectId: string }>> {
+    return {
+      ok: false,
+      status: 'not_implemented',
+      message: 'Chức năng mở tệp dự án .datedit chưa được triển khai.',
+    };
+  },
+
+  async runAiAnalysis(_projectId: string): Promise<BridgeResponse> {
+    return {
+      ok: false,
+      status: 'not_implemented',
+      message: 'Phân tích AI và WhisperX chưa được kết nối.',
+    };
+  },
+
+  async cloneStyleFromReference(_referencePath: string): Promise<BridgeResponse> {
+    return {
+      ok: false,
+      status: 'not_implemented',
+      message: 'Clone Style chưa được kết nối với Python backend.',
+    };
+  },
+
+  async startFfmpegExport(_projectId: string): Promise<BridgeResponse> {
+    return {
+      ok: false,
+      status: 'not_implemented',
+      message: 'Xuất video FFmpeg chưa được triển khai.',
+    };
+  },
+
+  async verifyBinaryPaths(): Promise<BridgeResponse<FfmpegDiagnostics>> {
+    if (!isTauriRuntime()) {
+      return {
+        ok: false,
+        status: 'not_implemented',
+        message: 'Chức năng kiểm tra FFmpeg chỉ hoạt động trong Datedit Desktop.',
+      };
+    }
+
+    try {
+      const data = await invoke<FfmpegDiagnostics>('verify_binary_paths');
+      const ok = data.ffmpeg.available && data.ffprobe.available;
+
+      return {
+        ok,
+        status: 'implemented',
+        message: ok
+          ? 'Đã kết nối FFmpeg và FFprobe.'
+          : 'Chưa tìm thấy đầy đủ FFmpeg và FFprobe trong Windows PATH.',
+        data,
+      };
+    } catch (error) {
+      return {
+        ok: false,
+        status: 'error',
+        message: `Không thể kiểm tra công cụ video: ${String(error)}`,
+      };
+    }
+  },
+
+  async saveApiKeySecurely(_provider: string): Promise<BridgeResponse> {
+    return {
+      ok: false,
+      status: 'not_implemented',
+      message: 'Lưu API key vào Windows Credential Manager chưa được triển khai.',
+    };
+  },
+};
