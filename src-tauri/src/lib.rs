@@ -5,6 +5,7 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 use std::time::UNIX_EPOCH;
+use tauri::Manager;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -290,6 +291,92 @@ fn probe_video_path(path: String) -> Result<VideoProbeMetadata, String> {
 }
 
 
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AiAnalysisRequest {
+    input_path: String,
+    model: String,
+    language: String,
+    compute_device: String,
+}
+
+fn run_ai_analysis(app: tauri::AppHandle, request: AiAnalysisRequest) -> Result<Value, String> {
+    if !Path::new(&request.input_path).is_file() {
+        return Err("Không tìm thấy video nguồn để phân tích AI.".into());
+    }
+    if !["small", "medium", "large-v3"].contains(&request.model.as_str()) {
+        return Err("Mô hình WhisperX không hợp lệ.".into());
+    }
+    if !["vi", "en"].contains(&request.language.as_str()) {
+        return Err("Ngôn ngữ phân tích chỉ hỗ trợ tiếng Việt hoặc tiếng Anh.".into());
+    }
+    if !["auto", "cuda-gpu", "cpu"].contains(&request.compute_device.as_str()) {
+        return Err("Thiết bị AI không hợp lệ.".into());
+    }
+
+    let bundled_worker = app.path().resource_dir()
+        .ok()
+        .map(|dir| dir.join("ai_worker.py"))
+        .filter(|path| path.is_file());
+    let source_worker = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../python/ai_worker.py");
+    let worker = bundled_worker
+        .filter(|path| path.is_file())
+        .unwrap_or(source_worker);
+    if !worker.is_file() {
+        return Err(format!("Không tìm thấy WhisperX worker: {}", worker.display()));
+    }
+
+    let venv_python = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../.venv-ai/Scripts/python.exe");
+    let mut command = if venv_python.is_file() {
+        Command::new(venv_python)
+    } else {
+        Command::new("python")
+    };
+    command
+        .arg(&worker)
+        .arg("--input").arg(&request.input_path)
+        .arg("--model").arg(&request.model)
+        .arg("--language").arg(&request.language)
+        .arg("--device").arg(&request.compute_device);
+
+    let output = command.output().or_else(|first_error| {
+        Command::new("py")
+            .args(["-3.11"])
+            .arg(&worker)
+            .arg("--input").arg(&request.input_path)
+            .arg("--model").arg(&request.model)
+            .arg("--language").arg(&request.language)
+            .arg("--device").arg(&request.compute_device)
+            .output()
+            .map_err(|_| first_error)
+    }).map_err(|error| format!("Không khởi chạy được Python 3.11: {error}"))?;
+
+    if !output.status.success() {
+        let detail = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(if detail.is_empty() {
+            "WhisperX kết thúc với lỗi nhưng không trả về chi tiết.".into()
+        } else {
+            detail
+        });
+    }
+
+    serde_json::from_slice::<Value>(&output.stdout)
+        .map_err(|error| format!("Không đọc được kết quả WhisperX: {error}"))
+}
+
+#[tauri::command]
+async fn analyze_video_audio(
+    app: tauri::AppHandle,
+    request: AiAnalysisRequest,
+) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || run_ai_analysis(app, request))
+        .await
+        .map_err(|error| format!("Tiến trình AI bị gián đoạn: {error}"))?
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ExportSegment { source_in_sec: f64, duration_sec: f64, start_sec: f64 }
@@ -413,7 +500,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             verify_binary_paths,
             probe_video_path,
-            export_timeline
+            export_timeline,
+            analyze_video_audio
         ])
         .setup(|app| {
             if cfg!(debug_assertions) {
