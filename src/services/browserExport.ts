@@ -1,0 +1,191 @@
+import { CaptionSegment, TimelineItem, TimelineTrack } from '../types/editor';
+
+export interface BrowserExportOptions {
+  videoUrl: string;
+  fileName: string;
+  resolution: '1280x720' | '1920x1080' | '3840x2160';
+  fps: 24 | 30 | 60;
+  timelineItems: TimelineItem[];
+  tracks: TimelineTrack[];
+  captions: CaptionSegment[];
+  burnCaptions: boolean;
+  onProgress?: (message: string) => void;
+}
+
+function waitFor(target: EventTarget, event: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const onReady = () => { cleanup(); resolve(); };
+    const onError = () => { cleanup(); reject(new Error('Không thể đọc video nguồn trong trình duyệt.')); };
+    const cleanup = () => {
+      target.removeEventListener(event, onReady);
+      target.removeEventListener('error', onError);
+    };
+    target.addEventListener(event, onReady, { once: true });
+    target.addEventListener('error', onError, { once: true });
+  });
+}
+
+function drawCaption(
+  ctx: CanvasRenderingContext2D,
+  captions: CaptionSegment[],
+  time: number,
+  width: number,
+  height: number
+) {
+  const caption = captions.find((item) => time >= item.startSec && time <= item.endSec);
+  if (!caption?.text.trim()) return;
+  const fontSize = Math.max(24, Math.round(width * 0.035));
+  ctx.save();
+  ctx.font = `700 ${fontSize}px Arial, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const lines: string[] = [];
+  const words = caption.text.split(/\\s+/);
+  let line = '';
+  for (const word of words) {
+    const candidate = line ? `${line} ${word}` : word;
+    if (ctx.measureText(candidate).width > width * 0.84 && line) {
+      lines.push(line);
+      line = word;
+    } else line = candidate;
+  }
+  if (line) lines.push(line);
+  const lineHeight = fontSize * 1.25;
+  const y = height * 0.84 - ((lines.length - 1) * lineHeight) / 2;
+  lines.forEach((text, index) => {
+    ctx.lineWidth = Math.max(3, fontSize * 0.13);
+    ctx.strokeStyle = 'rgba(0,0,0,.9)';
+    ctx.fillStyle = '#ffffff';
+    ctx.strokeText(text, width / 2, y + index * lineHeight, width * 0.9);
+    ctx.fillText(text, width / 2, y + index * lineHeight, width * 0.9);
+  });
+  ctx.restore();
+}
+
+export async function exportTimelineInBrowser(options: BrowserExportOptions): Promise<void> {
+  if (!options.videoUrl) throw new Error('Không tìm thấy video nguồn. Hãy mở lại dự án và import video.');
+  if (!('MediaRecorder' in window) || !HTMLCanvasElement.prototype.captureStream) {
+    throw new Error('Trình duyệt này không hỗ trợ MediaRecorder/canvas capture. Hãy dùng Chrome hoặc Edge mới nhất.');
+  }
+
+  const [width, height] = options.resolution.split('x').map(Number);
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Không khởi tạo được Canvas renderer.');
+
+  const video = document.createElement('video');
+  video.src = options.videoUrl;
+  video.preload = 'auto';
+  video.playsInline = true;
+  video.crossOrigin = 'anonymous';
+  await waitFor(video, 'loadedmetadata');
+  if (!Number.isFinite(video.duration) || video.duration <= 0) throw new Error('Video nguồn không có thời lượng hợp lệ.');
+
+  const videoSegments = options.timelineItems
+    .filter((item) => item.kind === 'video' && options.tracks.find((track) => track.id === item.trackId)?.visible !== false)
+    .sort((a, b) => a.startSec - b.startSec);
+  if (!videoSegments.length) throw new Error('Timeline không có clip video đang hiển thị.');
+
+  const mimeCandidates = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
+  const mimeType = mimeCandidates.find((type) => MediaRecorder.isTypeSupported(type));
+  if (!mimeType) throw new Error('Trình duyệt không có bộ mã hóa WebM được hỗ trợ. Hãy cập nhật Chrome/Edge.');
+
+  const stream = canvas.captureStream(options.fps);
+  let audioContext: AudioContext | null = null;
+  try {
+    audioContext = new AudioContext();
+    const source = audioContext.createMediaElementSource(video);
+    const gain = audioContext.createGain();
+    const destination = audioContext.createMediaStreamDestination();
+    source.connect(gain);
+    gain.connect(destination);
+    destination.stream.getAudioTracks().forEach((track) => stream.addTrack(track));
+    await audioContext.resume();
+  } catch {
+    // Video-only export remains available when Web Audio is blocked by browser policy.
+  }
+
+  const chunks: BlobPart[] = [];
+  const recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: width >= 3840 ? 18_000_000 : width >= 1920 ? 8_000_000 : 4_000_000 });
+  const finished = new Promise<Blob>((resolve, reject) => {
+    recorder.ondataavailable = (event) => { if (event.data.size) chunks.push(event.data); };
+    recorder.onerror = () => reject(new Error('MediaRecorder gặp lỗi trong quá trình render.'));
+    recorder.onstop = () => resolve(new Blob(chunks, { type: mimeType }));
+  });
+
+  const drawFrame = (timelineTime: number) => {
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(0, 0, width, height);
+    if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+      const scale = Math.max(width / video.videoWidth, height / video.videoHeight);
+      const drawWidth = video.videoWidth * scale;
+      const drawHeight = video.videoHeight * scale;
+      ctx.drawImage(video, (width - drawWidth) / 2, (height - drawHeight) / 2, drawWidth, drawHeight);
+    }
+    if (options.burnCaptions) drawCaption(ctx, options.captions, timelineTime, width, height);
+  };
+
+  const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+  let timelineCursor = 0;
+  let lastProgress = -1;
+  recorder.start(500);
+  try {
+    for (const segment of videoSegments) {
+      if (segment.durationSec <= 0 || segment.sourceInSec < 0 || segment.sourceInSec + segment.durationSec > video.duration + 0.1) {
+        throw new Error(`Đoạn video "${segment.label}" có thời gian nguồn không hợp lệ.`);
+      }
+      const gap = Math.max(0, segment.startSec - timelineCursor);
+      if (gap > 0) {
+        video.pause();
+        const gapStart = performance.now();
+        while ((performance.now() - gapStart) / 1000 < gap) {
+          drawFrame(timelineCursor + (performance.now() - gapStart) / 1000);
+          await frame();
+        }
+        timelineCursor += gap;
+      }
+
+      video.currentTime = segment.sourceInSec;
+      await waitFor(video, 'seeked');
+      const audioTrack = options.tracks.find((track) => track.id === segment.trackId);
+      const audioItem = options.timelineItems.find((item) => item.kind === 'audio' && item.clipId === segment.clipId && timelineCursor >= item.startSec && timelineCursor < item.startSec + item.durationSec);
+      video.muted = Boolean(audioTrack?.muted || !audioItem || options.tracks.find((track) => track.id === audioItem.trackId)?.muted);
+      video.volume = Math.max(0, Math.min(1, (audioItem?.volume ?? 100) / 100));
+      const sourceStart = segment.sourceInSec;
+      const started = performance.now();
+      await video.play();
+      while (video.currentTime < sourceStart + segment.durationSec && !video.ended) {
+        const elapsed = Math.min(segment.durationSec, (performance.now() - started) / 1000);
+        drawFrame(timelineCursor + elapsed);
+        const progress = Math.floor(((timelineCursor + elapsed) / Math.max(1, videoSegments[videoSegments.length - 1].startSec + videoSegments[videoSegments.length - 1].durationSec)) * 100);
+        if (progress !== lastProgress) {
+          lastProgress = progress;
+          options.onProgress?.(`Đang render video trong trình duyệt: ${progress}%`);
+        }
+        await frame();
+      }
+      video.pause();
+      timelineCursor += segment.durationSec;
+    }
+  } catch (error) {
+    recorder.stop();
+    await finished.catch(() => undefined);
+    throw error;
+  }
+
+  recorder.stop();
+  const blob = await finished;
+  if (!blob.size) throw new Error('Renderer không tạo được dữ liệu video.');
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = `${options.fileName.replace(/\\.(mp4|mov|mkv|webm)$/i, '') || 'datedit-export'}.webm`;
+  anchor.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  video.removeAttribute('src');
+  video.load();
+  stream.getTracks().forEach((track) => track.stop());
+  await audioContext?.close().catch(() => undefined);
+}
