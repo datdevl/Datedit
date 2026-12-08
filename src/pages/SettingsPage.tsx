@@ -128,9 +128,7 @@ const handleVerifyBinaries = async () => {
               className="w-full px-3 py-2 text-xs bg-[#0E1014] border border-[#262C38] rounded-md text-[#EDF0F5]"
             >
               <option value="gemini">Google Gemini API</option>
-              <option value="openai">OpenAI API</option>
-              <option value="anthropic">Anthropic Claude API</option>
-              <option value="local-ollama">Local LLM (Ollama trên Windows)</option>
+              
             </select>
           </div>
 
