@@ -518,6 +518,14 @@ struct ExportSegment { source_in_sec: f64, duration_sec: f64, start_sec: f64 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct ExportCaption {
+    start_sec: f64,
+    end_sec: f64,
+    text: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct ExportTimelineRequest {
     input_path: String,
     output_directory: String,
@@ -528,6 +536,10 @@ struct ExportTimelineRequest {
     quality: String,
     hardware_encoder: String,
     segments: Vec<ExportSegment>,
+    #[serde(default)]
+    burn_captions: bool,
+    #[serde(default)]
+    captions: Vec<ExportCaption>,
 }
 
 #[derive(Serialize)]
@@ -539,49 +551,160 @@ struct ExportTimelineResult {
     warning: Option<String>,
 }
 
-fn ffmpeg_export_args(request: &ExportTimelineRequest, output_path: &Path, has_audio: bool, encoder: &str) -> Result<Vec<String>, String> {
+fn srt_timestamp(seconds: f64) -> String {
+    let total_ms = (seconds.max(0.0) * 1000.0).round() as u64;
+    let hours = total_ms / 3_600_000;
+    let minutes = (total_ms % 3_600_000) / 60_000;
+    let secs = (total_ms % 60_000) / 1000;
+    let millis = total_ms % 1000;
+    format!("{hours:02}:{minutes:02}:{secs:02},{millis:03}")
+}
+
+fn write_srt(captions: &[ExportCaption], path: &Path) -> Result<(), String> {
+    let mut output = String::new();
+    let mut index = 1;
+    for caption in captions {
+        if !caption.start_sec.is_finite()
+            || !caption.end_sec.is_finite()
+            || caption.start_sec < 0.0
+            || caption.end_sec <= caption.start_sec
+            || caption.text.trim().is_empty()
+        {
+            continue;
+        }
+        let text = caption.text.replace('\r', "").replace('\n', " ");
+        output.push_str(&format!(
+            "{index}\n{} --> {}\n{}\n\n",
+            srt_timestamp(caption.start_sec),
+            srt_timestamp(caption.end_sec),
+            text
+        ));
+        index += 1;
+    }
+    if index == 1 {
+        return Err("Không có dòng phụ đề hợp lệ để ghi cứng.".into());
+    }
+    fs::write(path, output).map_err(|error| format!("Không ghi được tệp phụ đề tạm: {error}"))
+}
+
+fn escape_filter_path(path: &Path) -> String {
+    path.to_string_lossy()
+        .replace('\\', "/")
+        .replace(':', "\\:")
+        .replace('\'', "\\'")
+}
+
+fn ffmpeg_export_args(
+    request: &ExportTimelineRequest,
+    output_path: &Path,
+    has_audio: bool,
+    encoder: &str,
+    subtitle_path: Option<&Path>,
+) -> Result<Vec<String>, String> {
     let (w, h) = request.resolution.split_once('x').ok_or("Độ phân giải không hợp lệ.")?;
     let width: u32 = w.parse().map_err(|_| "Chiều rộng không hợp lệ.")?;
     let height: u32 = h.parse().map_err(|_| "Chiều cao không hợp lệ.")?;
-    if width < 16 || height < 16 || width > 7680 || height > 4320 { return Err("Độ phân giải nằm ngoài giới hạn hỗ trợ.".into()); }
+    if width < 16 || height < 16 || width > 7680 || height > 4320 {
+        return Err("Độ phân giải nằm ngoài giới hạn hỗ trợ.".into());
+    }
 
     let mut segments: Vec<&ExportSegment> = request.segments.iter().collect();
     segments.sort_by(|a, b| a.start_sec.partial_cmp(&b.start_sec).unwrap_or(std::cmp::Ordering::Equal));
-    let mut graph = Vec::new();
-    let mut concat_inputs = String::new();
-    for (i, segment) in segments.iter().enumerate() {
-        if !segment.source_in_sec.is_finite() || !segment.duration_sec.is_finite() || segment.source_in_sec < 0.0 || segment.duration_sec <= 0.0 {
+    for segment in &segments {
+        if !segment.source_in_sec.is_finite()
+            || !segment.duration_sec.is_finite()
+            || !segment.start_sec.is_finite()
+            || segment.source_in_sec < 0.0
+            || segment.duration_sec <= 0.0
+            || segment.start_sec < 0.0
+        {
             return Err("Timeline có đoạn video với thời gian không hợp lệ.".into());
         }
-        graph.push(format!("[0:v:0]trim=start={:.3}:duration={:.3},setpts=PTS-STARTPTS[v{}]", segment.source_in_sec, segment.duration_sec, i));
-        concat_inputs.push_str(&format!("[v{}]", i));
-        if has_audio {
-            graph.push(format!("[0:a:0]atrim=start={:.3}:duration={:.3},asetpts=PTS-STARTPTS[a{}]", segment.source_in_sec, segment.duration_sec, i));
-            concat_inputs.push_str(&format!("[a{}]", i));
-        }
     }
-    if has_audio {
-        graph.push(format!("{}concat=n={}:v=1:a=1[vcat][acat]", concat_inputs, segments.len()));
+    let total_duration = segments.iter()
+        .map(|segment| segment.start_sec + segment.duration_sec)
+        .fold(0.0_f64, f64::max);
+    if total_duration <= 0.0 {
+        return Err("Tổng thời lượng Timeline không hợp lệ.".into());
+    }
+
+    let mut graph = Vec::new();
+    graph.push(format!(
+        "color=c=black:s={}x{}:r={}:d={:.3}[vbase0]",
+        width, height, request.fps, total_duration
+    ));
+    let mut current_video = "vbase0".to_string();
+    for (index, segment) in segments.iter().enumerate() {
+        graph.push(format!(
+            "[0:v:0]trim=start={:.3}:duration={:.3},setpts=PTS-STARTPTS,scale={}:{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2,fps={},setpts=PTS-STARTPTS+{:.6}/TB[vclip{}]",
+            segment.source_in_sec, segment.duration_sec,
+            width, height, width, height, request.fps,
+            segment.start_sec, index
+        ));
+        graph.push(format!(
+            "[{}][vclip{}]overlay=eof_action=pass:shortest=0:repeatlast=0[vbase{}]",
+            current_video, index, index + 1
+        ));
+        current_video = format!("vbase{}", index + 1);
+    }
+
+    if let Some(subtitle) = subtitle_path {
+        let escaped = escape_filter_path(subtitle);
+        graph.push(format!(
+            "[{}]subtitles=filename='{}':force_style='FontName=Arial,FontSize=22,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=2,Shadow=0,Alignment=2',format=yuv420p[vout]",
+            current_video, escaped
+        ));
     } else {
-        graph.push(format!("{}concat=n={}:v=1:a=0[vcat]", concat_inputs, segments.len()));
+        graph.push(format!("[{}]format=yuv420p[vout]", current_video));
     }
-    graph.push(format!("[vcat]scale={}:{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2,fps={}[vout]", width, height, width, height, request.fps));
+
+    let mut audio_output = None;
+    if has_audio {
+        graph.push(format!(
+            "anullsrc=r=48000:cl=stereo:d={:.3}[abase0]",
+            total_duration
+        ));
+        let mut current_audio = "abase0".to_string();
+        for (index, segment) in segments.iter().enumerate() {
+            graph.push(format!(
+                "[0:a:0]atrim=start={:.3}:duration={:.3},asetpts=PTS-STARTPTS+{:.6}/TB,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo[aclip{}]",
+                segment.source_in_sec, segment.duration_sec, segment.start_sec, index
+            ));
+            graph.push(format!(
+                "[{}][aclip{}]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[abase{}]",
+                current_audio, index, index + 1
+            ));
+            current_audio = format!("abase{}", index + 1);
+        }
+        audio_output = Some(current_audio);
+    }
 
     let crf = match request.quality.as_str() {
-        "draft" => "26", "balanced" => "21", "high" => "18", "master" => "14",
+        "draft" => "26",
+        "balanced" => "21",
+        "high" => "18",
+        "master" => "14",
         _ => return Err("Mức chất lượng xuất không hợp lệ.".into()),
     };
-    let mut args = vec!["-hide_banner".into(), "-y".into(), "-i".into(), request.input_path.clone(), "-filter_complex".into(), graph.join(";"), "-map".into(), "[vout]".into()];
-    if has_audio {
-        args.extend(["-map".into(), "[acat]".into(), "-c:a".into(), "aac".into(), "-b:a".into(), "192k".into()]);
-    } else { args.push("-an".into()); }
+    let mut args = vec![
+        "-hide_banner".into(), "-y".into(), "-i".into(), request.input_path.clone(),
+        "-filter_complex".into(), graph.join(";"),
+        "-map".into(), "[vout]".into(),
+    ];
+    if let Some(audio) = audio_output {
+        args.extend(["-map".into(), format!("[{audio}]"), "-c:a".into(), "aac".into(), "-b:a".into(), "192k".into()]);
+    } else {
+        args.push("-an".into());
+    }
     if encoder == "nvenc" {
         args.extend(["-c:v".into(), "h264_nvenc".into(), "-preset".into(), "p5".into(), "-cq".into(), crf.into(), "-b:v".into(), "0".into()]);
     } else {
         args.extend(["-c:v".into(), "libx264".into(), "-preset".into(), "medium".into(), "-crf".into(), crf.into()]);
     }
-    args.extend(["-pix_fmt".into(), "yuv420p".into()]);
-    if request.format == "mp4" || request.format == "mov" { args.extend(["-movflags".into(), "+faststart".into()]); }
+    args.extend(["-pix_fmt".into(), "yuv420p".into(), "-t".into(), format!("{:.3}", total_duration)]);
+    if request.format == "mp4" || request.format == "mov" {
+        args.extend(["-movflags".into(), "+faststart".into()]);
+    }
     args.push(output_path.to_string_lossy().to_string());
     Ok(args)
 }
