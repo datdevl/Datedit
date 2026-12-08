@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { ToastLevel } from '../hooks/useToast';
 import { exportTimelineInBrowser } from '../services/browserExport';
 import { VideoProject } from '../types/project';
-import { CaptionSegment, TimelineItem, TimelineTrack } from '../types/editor';
+import { CaptionSegment, CaptionStyleConfig, TimelineItem, TimelineTrack } from '../types/editor';
 import {
   ExportConfig,
   ExportFormat,
@@ -16,6 +16,7 @@ interface ExportPageProps {
   project: VideoProject;
   videoObjectUrl: string | null;
   captions: CaptionSegment[];
+  captionStyle: CaptionStyleConfig;
   timelineItems: TimelineItem[];
   tracks: TimelineTrack[];
   exportConfig: ExportConfig;
@@ -27,6 +28,7 @@ export function ExportPage({
   project,
   videoObjectUrl,
   captions,
+  captionStyle,
   timelineItems,
   tracks,
   exportConfig,
@@ -63,6 +65,7 @@ export function ExportPage({
         timelineItems,
         tracks,
         captions,
+        captionStyle,
         burnCaptions: exportConfig.burnCaptions,
         onProgress: setStatusMessage,
       });
