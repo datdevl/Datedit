@@ -62,6 +62,7 @@ export function ExportPage({
         fileName: exportConfig.fileName,
         resolution: exportConfig.resolution,
         fps: exportConfig.fps,
+        quality: exportConfig.quality,
         timelineItems,
         tracks,
         captions,
