@@ -85,7 +85,7 @@ export async function exportTimelineInBrowser(options: BrowserExportOptions): Pr
   if (!Number.isFinite(video.duration) || video.duration <= 0) throw new Error('Video nguồn không có thời lượng hợp lệ.');
 
   const videoSegments = options.timelineItems
-    .filter((item) => item.kind === 'video' && options.tracks.find((track) => track.id === item.trackId)?.visible !== false)
+    .filter((item) => item.kind === 'video' && item.trackId === 'track-v1' && options.tracks.find((track) => track.id === item.trackId)?.visible !== false)
     .sort((a, b) => a.startSec - b.startSec);
   if (!videoSegments.length) throw new Error('Timeline không có clip video đang hiển thị.');
 
