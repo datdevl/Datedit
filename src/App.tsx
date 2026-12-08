@@ -802,13 +802,30 @@ if (previewWarning) {
 
   const handleApplyStyle = async (styleId: string) => {
     if (!activeProject) {
-      pushToast(
-        'Chưa có dự án đang mở',
-        'Vui lòng tạo hoặc mở một dự án trước khi áp dụng phong cách dựng video.',
-        'warning'
-      );
+      pushToast('Chưa có dự án đang mở', 'Vui lòng tạo hoặc mở một dự án trước khi áp dụng phong cách dựng video.', 'warning');
       return;
     }
+    const style = VIDEO_STYLES_17.find((item) => item.id === styleId);
+    if (!style) {
+      pushToast('Không tìm thấy preset', 'Preset phong cách này không còn tồn tại.', 'error');
+      return;
+    }
+
+    const isShortForm = style.platform === 'TikTok' || style.platform === 'Shorts' || style.platform === 'Reels';
+    const captionCentered = /trung tâm|giữa|căn giữa/i.test(style.captionPreset);
+    setCaptionStyle((previous) => ({
+      ...previous,
+      fontFamily: 'Arial',
+      fontSizePx: isShortForm ? 48 : 32,
+      fontWeight: /mảnh|thanh lịch/i.test(style.captionPreset) ? '500' : '700',
+      textColor: '#FFFFFF',
+      highlightColor: style.previewAccent === 'orange' ? '#F97316' : '#2F81F7',
+      backgroundColor: '#000000',
+      backgroundOpacity: 0.58,
+      position: captionCentered ? 'center' : 'bottom',
+      uppercase: false,
+      strokeWidth: 2,
+    }));
 
     const updated: VideoProject = {
       ...activeProject,
@@ -818,14 +835,11 @@ if (previewWarning) {
     try {
       await projectStorage.saveProject(updated);
       setProjects((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
-      const style = VIDEO_STYLES_17.find((s) => s.id === styleId);
-      if (style) {
-        pushToast(
-          `Đã áp dụng phong cách: ${style.name}`,
-          `Đã lưu phong cách (${style.platform} · ${style.cutInterval}) vào dự án "${updated.name}".`,
-          'info'
-        );
-      }
+      pushToast(
+        `Đã áp dụng phong cách: ${style.name}`,
+        `Đã cập nhật kiểu phụ đề (${isShortForm ? '48px' : '32px'} · ${captionCentered ? 'giữa' : 'dưới'}), màu nhấn và lưu preset vào dự án. Nhịp cắt và màu video vẫn cần chỉnh riêng.`,
+        'info'
+      );
     } catch {
       pushToast('Lưu phong cách thất bại', 'Không thể cập nhật dự án vào IndexedDB.', 'error');
     }
@@ -1003,6 +1017,7 @@ if (previewWarning) {
               project={activeProject}
               videoObjectUrl={activeVideoObjectUrl}
               captions={captions}
+              captionStyle={captionStyle}
               timelineItems={timelineItems}
               tracks={tracks}
               exportConfig={exportConfig}
