@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { ToastLevel } from '../hooks/useToast';
 import { desktopBridge } from '../services/bridge';
 import { VideoProject } from '../types/project';
+import { CaptionSegment } from '../types/editor';
 import {
   ExportConfig,
   ExportFormat,
@@ -13,6 +14,7 @@ import { formatShortDuration } from '../utils/timecode';
 
 interface ExportPageProps {
   project: VideoProject;
+  captions: CaptionSegment[];
   exportConfig: ExportConfig;
   onUpdateConfig: (patch: Partial<ExportConfig>) => void;
   onNotify: (title: string, message: string, level?: ToastLevel) => void;
@@ -20,6 +22,7 @@ interface ExportPageProps {
 
 export function ExportPage({
   project,
+  captions,
   exportConfig,
   onUpdateConfig,
   onNotify,
@@ -75,6 +78,8 @@ export function ExportPage({
       fps: exportConfig.fps,
       quality: exportConfig.quality,
       hardwareEncoder: exportConfig.hardwareEncoder,
+      burnCaptions: exportConfig.burnCaptions,
+      captions: captions.map((caption) => ({ startSec: caption.startSec, endSec: caption.endSec, text: caption.text })),
       segments,
     });
     if (!res.ok || !res.data) {
