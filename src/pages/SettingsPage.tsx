@@ -141,6 +141,7 @@ const handleVerifyBinaries = async () => {
       </section>
 
       {desktopBridge.getCapabilities().tauriConnected && (
+      <>
       {/* Section 2: FFmpeg & WhisperX & GPU/CPU */}
       <section className="bg-[#15181F] border border-[#262C38] rounded-lg p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -230,48 +231,23 @@ const handleVerifyBinaries = async () => {
         </div>
       </section>
 
+      </>
       )}
 
-      {/* Section 3: Language & Data Directory */}
+      {/* Browser language settings */}
       <section className="bg-[#15181F] border border-[#262C38] rounded-lg p-5 space-y-4">
         <h2 className="text-sm font-semibold text-white">Ngôn ngữ & lưu trữ</h2>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label className="block text-xs text-[#A0A8B8] mb-1.5">Ngôn ngữ giao diện</label>
-            <select
-              value={draft.language}
-              onChange={(e) =>
-                setDraft((p) => ({ ...p, language: e.target.value as 'vi' | 'en' }))
-              }
-              className="w-full px-3 py-2 text-xs bg-[#0E1014] border border-[#262C38] rounded-md text-[#EDF0F5]"
-            >
-              <option value="vi">Tiếng Việt</option>
-              <option value="en">English (Sắp hỗ trợ đầy đủ)</option>
-            </select>
-          </div>
-
-          {desktopBridge.getCapabilities().tauriConnected && (
-          <div>
-            <label className="block text-xs text-[#A0A8B8] mb-1.5">Thư mục dữ liệu cục bộ</label>
-            <div className="flex gap-2">
-              <input
-                type="text"
-                value={draft.dataDirectory}
-                onChange={(e) => setDraft((p) => ({ ...p, dataDirectory: e.target.value }))}
-                className="flex-1 px-3 py-2 text-xs font-mono bg-[#0E1014] border border-[#262C38] rounded-md text-[#EDF0F5]"
-              />
-              <button
-                type="button"
-                onClick={handlePickDataDir}
-                className="flex items-center gap-1 px-3 py-2 text-xs text-[#EDF0F5] bg-[#212630] hover:bg-[#2A303D] border border-[#333B4A] rounded-md transition-colors shrink-0"
-              >
-                <Folder className="w-3.5 h-3.5" />
-                <span>Duyệt</span>
-              </button>
-            </div>
-          </div
-          )}>
+        <div className="max-w-sm">
+          <label className="block text-xs text-[#A0A8B8] mb-1.5">Ngôn ngữ phân tích AI</label>
+          <select
+            value={draft.language}
+            onChange={(e) => setDraft((p) => ({ ...p, language: e.target.value as 'vi' | 'en' }))}
+            className="w-full px-3 py-2 text-xs bg-[#0E1014] border border-[#262C38] rounded-md text-[#EDF0F5]"
+          >
+            <option value="vi">Tiếng Việt</option>
+            <option value="en">English</option>
+          </select>
+          <p className="mt-2 text-xs text-[#6C7587]">Dự án và video được lưu trong IndexedDB của trình duyệt hiện tại.</p>
         </div>
       </section>
 
