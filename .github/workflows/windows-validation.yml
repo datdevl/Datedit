@@ -21,6 +21,12 @@ jobs:
         run: npm run lint
       - name: Build frontend
         run: npm run build
+      - name: Validate Python AI worker syntax
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Compile Python AI worker
+        run: python -m py_compile python/ai_worker.py
 
   tauri-backend:
     runs-on: windows-latest
