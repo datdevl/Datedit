@@ -260,7 +260,7 @@ export function ExportPage({
               <div className="flex items-center justify-between text-xs">
                 <span className="font-medium text-[#EDF0F5] flex items-center gap-1.5">
                   <HardDrive className="w-3.5 h-3.5 text-[#F97316]" />
-                  <span>Tiến trình FFmpeg</span>
+                  <span>Tiến trình render trình duyệt</span>
                 </span>
                 <span className="font-mono text-[#F97316]">
                   {renderState === 'rendering'
@@ -291,7 +291,7 @@ export function ExportPage({
             className="w-full flex items-center justify-center gap-2 py-2.5 px-4 text-xs font-semibold text-white bg-[#2F81F7] hover:bg-[#256EDB] disabled:opacity-60 rounded-md transition-colors"
           >
             <Download className="w-4 h-4" />
-            <span>Bắt đầu xuất video (FFmpeg)</span>
+            <span>Bắt đầu render và tải WebM</span>
           </button>
         </section>
       </div>
