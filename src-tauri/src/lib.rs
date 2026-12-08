@@ -292,6 +292,67 @@ fn probe_video_path(path: String) -> Result<VideoProbeMetadata, String> {
 
 
 
+
+fn render_preview_proxy(app: tauri::AppHandle, input_path: String, project_id: String) -> Result<String, String> {
+    if !Path::new(&input_path).is_file() {
+        return Err("Không tìm thấy video nguồn để tạo preview.".into());
+    }
+    let ffmpeg = find_binary("ffmpeg.exe", &["-version"])
+        .path
+        .ok_or("Không tìm thấy ffmpeg.exe trong Windows PATH.")?;
+    let app_data = app.path().app_data_dir()
+        .map_err(|error| format!("Không truy cập được thư mục dữ liệu Datedit: {error}"))?;
+    let preview_dir = app_data.join("preview");
+    fs::create_dir_all(&preview_dir)
+        .map_err(|error| format!("Không tạo được thư mục preview: {error}"))?;
+
+    let safe_id: String = project_id.chars()
+        .map(|ch| if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' { ch } else { '_' })
+        .collect();
+    if safe_id.is_empty() {
+        return Err("Mã dự án không hợp lệ để tạo preview.".into());
+    }
+    let output_path = preview_dir.join(format!("{safe_id}.mp4"));
+    let output = Command::new(ffmpeg)
+        .args([
+            "-hide_banner", "-y", "-i", &input_path,
+            "-map", "0:v:0", "-map", "0:a?",
+            "-vf", "scale='min(1280,iw)':-2:force_original_aspect_ratio=decrease",
+            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "30",
+            "-c:a", "aac", "-b:a", "96k",
+            "-movflags", "+faststart",
+        ])
+        .arg(&output_path)
+        .output()
+        .map_err(|error| format!("Không khởi chạy được FFmpeg tạo preview: {error}"))?;
+
+    if !output.status.success() {
+        let detail = String::from_utf8_lossy(&output.stderr);
+        let last_line = detail.lines().rev().find(|line| !line.trim().is_empty())
+            .unwrap_or("FFmpeg không cung cấp chi tiết lỗi.");
+        return Err(format!("Tạo preview thất bại: {last_line}"));
+    }
+    let metadata = fs::metadata(&output_path)
+        .map_err(|error| format!("Không đọc được tệp preview: {error}"))?;
+    if metadata.len() == 0 {
+        return Err("FFmpeg tạo preview rỗng.".into());
+    }
+    Ok(output_path.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+async fn create_preview_proxy(
+    app: tauri::AppHandle,
+    input_path: String,
+    project_id: String,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        render_preview_proxy(app, input_path, project_id)
+    })
+    .await
+    .map_err(|error| format!("Tiến trình tạo preview bị gián đoạn: {error}"))?
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct AiAnalysisRequest {
@@ -507,7 +568,8 @@ pub fn run() {
             verify_binary_paths,
             probe_video_path,
             export_timeline,
-            analyze_video_audio
+            analyze_video_audio,
+            create_preview_proxy
         ])
         .setup(|app| {
             if cfg!(debug_assertions) {
