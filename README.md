@@ -19,7 +19,7 @@ npm run dev
    - Environments: Production, Preview and Development as required
 4. Redeploy after saving the environment variable.
 
-The Gemini key is read only by server-side functions under `/api/ai`; it is not embedded in the browser bundle. Never add the key to a `VITE_*` variable or commit it to Git.
+The Gemini key is read only by server-side functions under `/api/ai`; it is not embedded in the browser bundle. Never add the key to a `VITE_*` variable or commit it to Git. For local API testing, use `npx vercel dev` with `GEMINI_API_KEY` in an ignored `.env.local`; plain `npm run dev` starts Vite only and does not run the serverless API.
 
 ## Web editing workflow
 
