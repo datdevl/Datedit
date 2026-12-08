@@ -969,6 +969,7 @@ if (previewWarning) {
           (activeProject ? (
             <ExportPage
               project={activeProject}
+              captions={captions}
               exportConfig={exportConfig}
               onUpdateConfig={(patch) => setExportConfig((prev) => ({ ...prev, ...patch }))}
               onNotify={pushToast}
