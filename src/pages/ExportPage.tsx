@@ -1,7 +1,7 @@
 import { AlertTriangle, Download, Folder, HardDrive } from 'lucide-react';
 import { useState } from 'react';
 import { ToastLevel } from '../hooks/useToast';
-import { desktopBridge } from '../services/bridge';
+import { exportTimelineInBrowser } from '../services/browserExport';
 import { VideoProject } from '../types/project';
 import { CaptionSegment, TimelineItem, TimelineTrack } from '../types/editor';
 import {
@@ -14,6 +14,7 @@ import { formatShortDuration } from '../utils/timecode';
 
 interface ExportPageProps {
   project: VideoProject;
+  videoObjectUrl: string | null;
   captions: CaptionSegment[];
   timelineItems: TimelineItem[];
   tracks: TimelineTrack[];
@@ -24,6 +25,7 @@ interface ExportPageProps {
 
 export function ExportPage({
   project,
+  videoObjectUrl,
   captions,
   timelineItems,
   tracks,
@@ -33,86 +35,50 @@ export function ExportPage({
 }: ExportPageProps) {
   const [renderState, setRenderState] = useState<'idle' | 'rendering' | 'success' | 'error'>('idle');
   const [statusMessage, setStatusMessage] = useState<string>(
-    'Sẵn sàng xuất các đoạn video trên Timeline bằng FFmpeg.'
+    'Sẵn sàng render Timeline trong trình duyệt.'
   );
 
   const handleBrowseOutput = async () => {
-    const res = await desktopBridge.pickDirectory('export-output');
-    if (res.ok && res.data) onUpdateConfig({ outputDirectory: res.data.path });
-    else if (res.status !== 'cancelled') onNotify('Không chọn được thư mục xuất', res.message, 'warning');
+    onNotify('Xuất trực tiếp từ trình duyệt', 'Sau khi render, trình duyệt sẽ tự tải tệp WebM xuống thư mục Downloads.', 'info');
   };
 
   const handleStartExport = async () => {
-    const inputPath = project.videoSource.windowsPath;
-    if (!inputPath) {
+    if (!videoObjectUrl) {
       setRenderState('error');
-      setStatusMessage('Dự án chưa có đường dẫn video Windows. Hãy tạo dự án bằng hộp thoại Import của Datedit Desktop.');
-      return;
-    }
-    if (!exportConfig.outputDirectory.trim() || !exportConfig.fileName.trim()) {
-      setRenderState('error');
-      setStatusMessage('Hãy nhập tên tệp và thư mục xuất hợp lệ.');
+      setStatusMessage('Không tìm thấy video trong bộ nhớ trình duyệt. Hãy mở lại dự án hoặc import lại video nguồn.');
       return;
     }
     const videoItems = timelineItems
-      .filter((item) => item.kind === 'video' && item.trackId === 'track-v1' && tracks.find((track) => track.id === item.trackId)?.visible !== false)
+      .filter((item) => item.kind === 'video' && tracks.find((track) => track.id === item.trackId)?.visible !== false)
       .sort((a, b) => a.startSec - b.startSec);
-    const expectedClipId = `clip-${project.id}`;
-    if (videoItems.some((item) => item.clipId !== expectedClipId)) {
+    if (!videoItems.length) {
       setRenderState('error');
-      setStatusMessage('Hiện chỉ hỗ trợ các đoạn cắt từ cùng một video nguồn. Hãy bỏ clip nguồn khác khỏi Timeline.');
-      return;
-    }
-    if (videoItems.length === 0) {
-      setRenderState('error');
-      setStatusMessage('Track video chính đang trống hoặc bị ẩn. Hãy thêm clip hoặc bật lại track trước khi xuất.');
-      return;
-    }
-    const segments = videoItems.map((item) => ({
-      sourceInSec: item.sourceInSec,
-      durationSec: item.durationSec,
-      startSec: item.startSec,
-    }));
-    if (segments.some((segment) => segment.durationSec <= 0)) {
-      setRenderState('error');
-      setStatusMessage('Timeline không có đoạn video hợp lệ để xuất.');
+      setStatusMessage('Timeline chưa có clip video đang hiển thị.');
       return;
     }
     setRenderState('rendering');
-    setStatusMessage('FFmpeg đang dựng các đoạn Timeline. Thời gian xử lý phụ thuộc độ dài và độ phân giải video.');
-    const res = await desktopBridge.exportTimeline({
-      inputPath,
-      outputDirectory: exportConfig.outputDirectory.trim(),
-      fileName: exportConfig.fileName.trim(),
-      format: exportConfig.format,
-      resolution: exportConfig.resolution,
-      fps: exportConfig.fps,
-      quality: exportConfig.quality,
-      hardwareEncoder: exportConfig.hardwareEncoder,
-      burnCaptions: exportConfig.burnCaptions,
-      audioSegments: timelineItems
-        .filter((item) => item.kind === 'audio')
-        .map((item) => ({
-          sourceInSec: item.sourceInSec,
-          durationSec: item.durationSec,
-          startSec: item.startSec,
-          volume: item.volume ?? 100,
-          muted: tracks.find((track) => track.id === item.trackId)?.muted ?? false,
-        })),
-      captions: captions.map((caption) => ({ startSec: caption.startSec, endSec: caption.endSec, text: caption.text })),
-      segments,
-    });
-    if (!res.ok || !res.data) {
+    setStatusMessage('Đang khởi tạo bộ dựng video trong trình duyệt. Không đóng tab trong khi xuất.');
+    try {
+      await exportTimelineInBrowser({
+        videoUrl: videoObjectUrl,
+        fileName: exportConfig.fileName,
+        resolution: exportConfig.resolution,
+        fps: exportConfig.fps,
+        timelineItems,
+        tracks,
+        captions,
+        burnCaptions: exportConfig.burnCaptions,
+        onProgress: setStatusMessage,
+      });
+      setRenderState('success');
+      setStatusMessage('Đã render xong và trình duyệt đã tải tệp WebM xuống. Kiểm tra thư mục Downloads.');
+      onNotify('Xuất video thành công', 'Video đã được render trực tiếp từ Timeline và tải xuống dưới định dạng WebM.', 'info');
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
       setRenderState('error');
-      setStatusMessage(res.message);
-      onNotify('Xuất video thất bại', res.message, 'error');
-      return;
+      setStatusMessage(message);
+      onNotify('Xuất video thất bại', message, 'error');
     }
-    setRenderState('success');
-    const sizeMb = (res.data.fileSizeBytes / (1024 * 1024)).toFixed(1);
-    const message = `Đã xuất ${res.data.outputPath} · ${sizeMb} MB · Encoder: ${res.data.encoderUsed}.`;
-    setStatusMessage(res.data.warning ? `${message} ${res.data.warning}` : message);
-    onNotify('Xuất video thành công', message, 'info');
   };
 
   const projectDurationSec = project.videoSource.durationSec ?? 0;
@@ -138,7 +104,7 @@ export function ExportPage({
       <div className="pb-5 border-b border-[#262C38]">
         <h1 className="text-xl font-bold text-white">Xuất video (Export)</h1>
         <p className="mt-1 text-sm text-[#A0A8B8]">
-          Cấu hình định dạng, độ phân giải, FPS, chất lượng và thư mục xuất cho dự án{' '}
+          Render video trực tiếp bằng Canvas + MediaRecorder trên trình duyệt. Tệp được tải xuống dưới dạng WebM cho dự án{' '}
           <span className="text-white font-medium">{project.name}</span>.
         </p>
       </div>
@@ -160,15 +126,13 @@ export function ExportPage({
             </div>
 
             <div>
-              <label className="block text-xs text-[#A0A8B8] mb-1.5">Định dạng</label>
+              <label className="block text-xs text-[#A0A8B8] mb-1.5">Định dạng đầu ra (WebM)</label>
               <select
                 value={exportConfig.format}
                 onChange={(e) => onUpdateConfig({ format: e.target.value as ExportFormat })}
                 className="w-full px-3 py-2 text-xs font-mono bg-[#0E1014] border border-[#262C38] rounded-md text-[#EDF0F5]"
               >
-                <option value="mp4">MP4 (H.264 / AAC — Phổ biến nhất)</option>
-                <option value="mov">MOV (QuickTime / ProRes)</option>
-                <option value="mkv">MKV (Matroska)</option>
+                <option value="webm">WebM (VP8/VP9 + Opus — trình duyệt)</option>
               </select>
             </div>
           </div>
@@ -219,7 +183,7 @@ export function ExportPage({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs text-[#A0A8B8] mb-1.5">Bộ mã hóa phần cứng</label>
+              <label className="block text-xs text-[#A0A8B8] mb-1.5">Bộ mã hóa</label>
               <select
                 value={exportConfig.hardwareEncoder}
                 onChange={(e) =>
@@ -227,8 +191,7 @@ export function ExportPage({
                 }
                 className="w-full px-3 py-2 text-xs bg-[#0E1014] border border-[#262C38] rounded-md text-[#EDF0F5]"
               >
-                <option value="nvenc">GPU NVIDIA NVENC (Khuyên dùng Windows)</option>
-                <option value="x264">CPU libx264 (Tương thích cao)</option>
+                <option value="x264">MediaRecorder (GPU/CPU theo trình duyệt)</option>
               </select>
             </div>
 
