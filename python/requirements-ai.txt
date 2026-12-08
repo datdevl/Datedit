@@ -1,0 +1,3 @@
+# WhisperX local speech recognition for Datedit Windows
+# Python 3.10 or 3.11 is recommended.
+whisperx==3.3.1
