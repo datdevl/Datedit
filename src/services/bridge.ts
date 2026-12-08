@@ -23,6 +23,7 @@ export interface ExportTimelineRequest {
   quality: 'draft' | 'balanced' | 'high' | 'master';
   hardwareEncoder: 'nvenc' | 'x264';
   segments: Array<{ sourceInSec: number; durationSec: number; startSec: number }>;
+  audioSegments: Array<{ sourceInSec: number; durationSec: number; startSec: number; volume: number; muted: boolean }>;
   burnCaptions: boolean;
   captions: Array<{ startSec: number; endSec: number; text: string }>;
 }
