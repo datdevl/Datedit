@@ -276,8 +276,12 @@ export function ExportPage({
                 </span>
                 <span className="font-mono text-[#F97316]">
                   {renderState === 'rendering'
-                    ? 'Đang kiểm tra...'
-                    : renderState === 'rendering' ? 'Đang render' : renderState === 'success' ? 'Hoàn tất' : renderState === 'error' ? 'Có lỗi' : 'Sẵn sàng'}
+                    ? 'Đang render'
+                    : renderState === 'success'
+                      ? 'Hoàn tất'
+                      : renderState === 'error'
+                        ? 'Có lỗi'
+                        : 'Sẵn sàng'}
                 </span>
               </div>
 
