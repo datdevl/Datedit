@@ -171,7 +171,7 @@ export function VideoEditorPage({
     } else {
       audio.pause();
     }
-  }, [playheadSec, canPlayRealVideo, isPlaying, activeTimelineAudio, sourceAudioTime, audioIsMuted, audioVolume]);
+  }, [playheadSec, canPlayRealVideo, isPlaying, activeTimelineAudio, sourceAudioTime, audioIsMuted, audioVolume, videoObjectUrl]);
 
   const handlePreviewTimeUpdate = (sourceSec: number) => {
     const item = primaryVideoItems.find(
