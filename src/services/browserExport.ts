@@ -113,17 +113,20 @@ export async function exportTimelineInBrowser(options: BrowserExportOptions): Pr
 
   const stream = canvas.captureStream(options.fps);
   let audioContext: AudioContext | null = null;
+  let audioGain: GainNode | null = null;
   try {
     audioContext = new AudioContext();
     const source = audioContext.createMediaElementSource(video);
-    const gain = audioContext.createGain();
+    audioGain = audioContext.createGain();
     const destination = audioContext.createMediaStreamDestination();
-    source.connect(gain);
-    gain.connect(destination);
+    source.connect(audioGain);
+    audioGain.connect(destination);
     destination.stream.getAudioTracks().forEach((track) => stream.addTrack(track));
     await audioContext.resume();
   } catch {
-    // Video-only export remains available when Web Audio is blocked by browser policy.
+    // Fall back to the media element's own audio output when Web Audio is unavailable.
+    audioContext = null;
+    audioGain = null;
   }
 
   const chunks: BlobPart[] = [];
@@ -154,12 +157,35 @@ export async function exportTimelineInBrowser(options: BrowserExportOptions): Pr
   const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
   let timelineCursor = 0;
   let lastProgress = -1;
+  const applyAudioAt = (timelineTime: number) => {
+    const audioItem = options.timelineItems.find((item) =>
+      item.kind === 'audio' &&
+      item.clipId === activeVideoClipId &&
+      timelineTime >= item.startSec &&
+      timelineTime < item.startSec + item.durationSec
+    );
+    const audioTrack = audioItem
+      ? options.tracks.find((track) => track.id === audioItem.trackId)
+      : undefined;
+    const muted = !audioItem || Boolean(audioItem.muted || audioTrack?.muted);
+    const volume = muted ? 0 : Math.max(0, Math.min(1, (audioItem?.volume ?? 100) / 100));
+    if (audioGain) audioGain.gain.setTargetAtTime(volume, audioContext?.currentTime ?? 0, 0.015);
+    else {
+      video.muted = muted;
+      video.volume = volume;
+    }
+  };
+  let activeVideoClipId = '';
   recorder.start(500);
   try {
     for (const segment of videoSegments) {
       if (segment.durationSec <= 0 || segment.sourceInSec < 0 || segment.sourceInSec + segment.durationSec > video.duration + 0.1) {
         throw new Error(`Đoạn video "${segment.label}" có thời gian nguồn không hợp lệ.`);
       }
+      if (segment.startSec < timelineCursor - 0.02) {
+        throw new Error('Các clip video đang chồng thời gian. Bản xuất web hiện chưa hỗ trợ compositing nhiều clip cùng lúc; hãy sắp xếp chúng nối tiếp trên track V1.');
+      }
+      activeVideoClipId = segment.clipId;
       const gap = Math.max(0, segment.startSec - timelineCursor);
       if (gap > 0) {
         video.pause();
@@ -176,16 +202,16 @@ export async function exportTimelineInBrowser(options: BrowserExportOptions): Pr
         video.currentTime = segment.sourceInSec;
         await seekComplete;
       }
-      const audioTrack = options.tracks.find((track) => track.id === segment.trackId);
-      const audioItem = options.timelineItems.find((item) => item.kind === 'audio' && item.clipId === segment.clipId && timelineCursor >= item.startSec && timelineCursor < item.startSec + item.durationSec);
-      video.muted = Boolean(audioTrack?.muted || !audioItem || options.tracks.find((track) => track.id === audioItem.trackId)?.muted);
-      video.volume = Math.max(0, Math.min(1, (audioItem?.volume ?? 100) / 100));
       const sourceStart = segment.sourceInSec;
+      const segmentTimelineStart = segment.startSec;
       const started = performance.now();
+      applyAudioAt(segmentTimelineStart);
       await video.play();
       while (video.currentTime < sourceStart + segment.durationSec && !video.ended) {
         const elapsed = Math.min(segment.durationSec, (performance.now() - started) / 1000);
-        drawFrame(timelineCursor + elapsed);
+        const timelineTime = segmentTimelineStart + elapsed;
+        applyAudioAt(timelineTime);
+        drawFrame(timelineTime);
         const progress = Math.floor(((timelineCursor + elapsed) / Math.max(1, videoSegments[videoSegments.length - 1].startSec + videoSegments[videoSegments.length - 1].durationSec)) * 100);
         if (progress !== lastProgress) {
           lastProgress = progress;
@@ -197,8 +223,13 @@ export async function exportTimelineInBrowser(options: BrowserExportOptions): Pr
       timelineCursor += segment.durationSec;
     }
   } catch (error) {
-    recorder.stop();
+    if (recorder.state !== 'inactive') recorder.stop();
     await finished.catch(() => undefined);
+    video.pause();
+    video.removeAttribute('src');
+    video.load();
+    stream.getTracks().forEach((track) => track.stop());
+    await audioContext?.close().catch(() => undefined);
     throw error;
   }
 
@@ -211,6 +242,7 @@ export async function exportTimelineInBrowser(options: BrowserExportOptions): Pr
   anchor.download = `${options.fileName.replace(/\.(mp4|mov|mkv|webm)$/i, '') || 'datedit-export'}.webm`;
   anchor.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  video.pause();
   video.removeAttribute('src');
   video.load();
   stream.getTracks().forEach((track) => track.stop());

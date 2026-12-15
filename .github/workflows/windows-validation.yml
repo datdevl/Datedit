@@ -19,6 +19,8 @@ jobs:
         run: npm ci --no-audit --no-fund
       - name: TypeScript validation
         run: npm run lint
+      - name: Run timeline regression tests
+        run: npm test
       - name: Build frontend
         run: npm run build
       - name: Validate Python AI worker syntax

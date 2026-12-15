@@ -40,6 +40,7 @@ import {
 import { NewProjectInput, ScreenId, VideoProject } from './types/project';
 import { AppSettings, ExportConfig } from './types/settings';
 import { probeVideoFile } from './utils/videoProbe';
+import { moveClip, trimClip } from './utils/timelineUtils';
 
 function buildInitialTimelineForProject(project: VideoProject): {
   clips: MediaClip[];
@@ -509,11 +510,11 @@ if (previewWarning) {
     const track = tracks.find((entry) => entry.id === item.trackId);
     if (track?.locked) return;
 
-    const safeStartSec = Number(Math.max(0, startSec).toFixed(2));
+    const moved = moveClip(item, startSec);
 
     setTimelineItems((prev) =>
       prev.map((entry) =>
-        entry.id === itemId ? { ...entry, startSec: safeStartSec } : entry
+        entry.id === itemId ? { ...entry, startSec: moved.startSec } : entry
       )
     );
   };
@@ -534,37 +535,21 @@ if (previewWarning) {
       projectClips.find((clip) => clip.id === item.clipId)?.durationSec ??
       (original.sourceInSec + original.durationSec);
 
-    const minDuration = 0.1;
-    const roundedDelta = Number(deltaSec.toFixed(2));
-
-    let nextStart = original.startSec;
-    let nextDuration = original.durationSec;
-    let nextSourceIn = original.sourceInSec;
-
-    if (edge === 'left') {
-      const minDelta = Math.max(-original.sourceInSec, -original.startSec);
-      const maxDelta = original.durationSec - minDuration;
-      const safeDelta = Math.max(minDelta, Math.min(maxDelta, roundedDelta));
-
-      nextStart = Math.max(0, original.startSec + safeDelta);
-      nextDuration = original.durationSec - safeDelta;
-      nextSourceIn = original.sourceInSec + safeDelta;
-    } else {
-      const minDelta = minDuration - original.durationSec;
-      const maxDelta = sourceDuration - original.sourceInSec - original.durationSec;
-      const safeDelta = Math.max(minDelta, Math.min(maxDelta, roundedDelta));
-
-      nextDuration = original.durationSec + safeDelta;
-    }
+    const trimmed = trimClip(
+      { ...item, ...original },
+      edge,
+      deltaSec,
+      sourceDuration
+    );
 
     setTimelineItems((prev) =>
       prev.map((entry) =>
         entry.id === itemId
           ? {
               ...entry,
-              startSec: Number(nextStart.toFixed(2)),
-              durationSec: Number(nextDuration.toFixed(2)),
-              sourceInSec: Number(nextSourceIn.toFixed(2)),
+              startSec: trimmed.startSec,
+              durationSec: trimmed.durationSec,
+              sourceInSec: trimmed.sourceInSec,
             }
           : entry
       )
@@ -572,19 +557,16 @@ if (previewWarning) {
   };
 
   const handleSplitAtPlayhead = () => {
+    const canSplitAtPlayhead = (item: TimelineItem) =>
+      (item.kind === 'video' || item.kind === 'audio') &&
+      playheadSec > item.startSec + 0.5 &&
+      playheadSec < item.startSec + item.durationSec - 0.5;
+
     const target = timelineItems.find(
-      (item) =>
-        (selectedItemId ? item.id === selectedItemId : true) &&
-        playheadSec > item.startSec + 0.5 &&
-        playheadSec < item.startSec + item.durationSec - 0.5
+      (item) => (selectedItemId ? item.id === selectedItemId : true) && canSplitAtPlayhead(item)
     );
 
-    const fallbackTarget =
-      target ??
-      timelineItems.find(
-        (item) =>
-          playheadSec > item.startSec + 0.5 && playheadSec < item.startSec + item.durationSec - 0.5
-      );
+    const fallbackTarget = target ?? timelineItems.find(canSplitAtPlayhead);
 
     if (!fallbackTarget) {
       pushToast(
@@ -678,7 +660,7 @@ if (previewWarning) {
       isDemo: false,
     }));
     setCaptions(generated);
-    pushToast('Đã tạo phụ đề', `Đã tạo ${generated.length} dòng phụ đề từ kết quả WhisperX.`, 'info');
+    pushToast('Đã tạo phụ đề', `Đã tạo ${generated.length} dòng phụ đề từ kết quả Gemini AI.`, 'info');
   };
 
   const handleApplySuggestedCuts = () => {
